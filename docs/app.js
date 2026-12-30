@@ -1,4 +1,4 @@
-// JadwalPintarHaikel — Update 2.5: Master Guru semua hari, unduh Excel dan cetak PDF
+// JadwalPintarHaikel — Update 2.6: Piket terbaru, satu hari kosong, MTK AM/DA pagi, Master Guru
     // =========================================================================
     // KONSTANTA & HELPER DASAR
     // =========================================================================
@@ -140,11 +140,22 @@
     }
     function sessionDayLimit(tid,cid,day){
       if(!state.rules.noSameTeacherSameClassSameDay)return Infinity;
-      if(!extraOn())return 1;
       const code=normalizedCode(state.teachers.find(t=>t.id===tid)?.code),cls=classCode(cid);
+      if(specialOn()&&code==='RZ'&&cls==='XIIAPHP')return 2;
+      if(!extraOn())return 1;
       return (code==='SU'&&cls===EXTRA_CLASS.SU&&['Selasa','Jumat'].includes(day))||(code==='DD'&&cls===EXTRA_CLASS.DDXII&&day==='Kamis')?2:1;
     }
-    const SPECIAL_DUTY = {Senin:['AM','NV'],Selasa:['RN','MT'],Rabu:['MD','MA'],Kamis:['RY','RF'],Jumat:['DT','EM']};
+    const SPECIAL_DUTY = {Senin:['AM','RN'],Selasa:['RF','MT'],Rabu:['MD','MA'],Kamis:['RY','NV'],Jumat:['DT','EM']};
+    const FREE_DAY_CODES=['NV','RZ','ND'];
+    const MORNING_MTK_CODES=['AM','DA'];
+    function isMTK(s){return !!s&&(['MTK','MATEMATIKA'].includes(normalizedCode(s.code))||/^MATEMATIKA(?:\b|$)/i.test(String(s.name||'').trim()));}
+    function morningMtkSlotAllowed(day,jp){
+      const slot=getDayTimeline(day).slots[jp];
+      return !!slot&&parseMinutes(slot.end)<=12*60+15;
+    }
+    function isMorningRestricted(tid,sid){
+      return specialOn()&&MORNING_MTK_CODES.includes(normalizedCode(state.teachers.find(t=>t.id===tid)?.code))&&isMTK(state.subjects.find(s=>s.id===sid));
+    }
     function specialOn(){return state.schoolPolicy?.enabled===true;}
     function normalizedCode(s){return String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');}
     function isIPAS(s){return !!s && (normalizedCode(s.code)==='IPAS'||/^(IPAS|ILMU PENGETAHUAN ALAM DAN SOSIAL)(\b|$)/i.test(String(s.name||'').trim()));}
@@ -154,7 +165,7 @@
       const errors=[];
       if(!specialOn())return {enabled:false,errors};
       const map={};
-      for(const code of new Set([...Object.keys(SPECIAL_OFF),...Object.values(SPECIAL_DUTY).flat(),...(extraOn()?Object.keys(EXTRA_OFF):[])])){
+      for(const code of new Set([...Object.keys(SPECIAL_OFF),...Object.values(SPECIAL_DUTY).flat(),...FREE_DAY_CODES,...MORNING_MTK_CODES,...(extraOn()?Object.keys(EXTRA_OFF):[])])){
         const matches=state.teachers.filter(t=>normalizedCode(t.code)===code);
         if(matches.length!==1)errors.push('Kode guru '+code+(matches.length?' ganda.':' belum ditemukan.'));
         else map[code]=matches[0].id;
@@ -176,7 +187,16 @@
         const xi=find(EXTRA_CLASS.DDXI),xiiTsm=find(EXTRA_CLASS.DDXII),xiiTkj=find(EXTRA_CLASS.HK);
         extra={su:map.SU,dd:map.DD,hk:map.HK,xi,xiiTsm,xiiTkj,ddJP:{...EXTRA_DD_JP}};
       }
-      return {enabled:true,errors,map,ipas,pkn,xii,mr:map.MR,off,duty,extra};
+      const mtk=state.subjects.filter(isMTK).map(s=>s.id);
+      if(!mtk.length)errors.push('Mapel MTK/Matematika belum ditemukan.');
+      const xiiAphp=state.classes.filter(c=>normalizedCode(c.name)==='XIIAPHP');
+      if(xiiAphp.length!==1)errors.push('Kelas XII APHP belum ditemukan atau ganda.');
+      const morningSlots={};
+      for(const d of getActiveDays())morningSlots[d.name]=Array.from({length:d.jp},(_,i)=>i+1).filter(jp=>morningMtkSlotAllowed(d.name,jp));
+      return {enabled:true,errors,map,ipas,pkn,xii,mr:map.MR,off,duty,extra,
+        freeTeachers:FREE_DAY_CODES.map(c=>map[c]).filter(Boolean),
+        morning:{teachers:MORNING_MTK_CODES.map(c=>map[c]).filter(Boolean),subjects:mtk,slots:morningSlots},
+        rz:map.RZ,xiiAphp:xiiAphp[0]?.id};
     }
     function specialTeacherOff(t,day){
       if(!specialOn())return false;
@@ -210,9 +230,10 @@
         if((spec.off[tid]||[]).includes(d.name))errors.push(code+' tidak boleh mengajar '+d.name+' JP '+jp);
         if(tid===spec.mr&&d.name==='Kamis'&&(jp>4||!spec.xii.includes(cls.id)))errors.push('MR Kamis hanya kelas XII JP 1–4: '+cls.name+' JP '+jp);
         if(spec.extra&&!specialClassAllowed(tid,cls.id,d.name))errors.push('DD '+d.name+': kelas '+cls.name+' tidak diizinkan.');
-        if(spec.extra&&[spec.extra.su,spec.extra.dd,spec.extra.hk].includes(tid)){
+        if((spec.extra&&[spec.extra.su,spec.extra.dd,spec.extra.hk].includes(tid))||tid===spec.rz){
           const k=JSON.stringify([tid,cls.id,d.name]);if(!dailySessions.has(k))dailySessions.set(k,new Set());dailySessions.get(k).add(e.sessionId);
         }
+        if(spec.morning.teachers.includes(tid)&&spec.morning.subjects.includes(e.subjectId)&&!(spec.morning.slots[d.name]||[]).includes(jp))errors.push(code+' MTK '+cls.name+' '+d.name+' JP '+jp+' harus sebelum Zuhur (12.15).');
         if(spec.ipas.includes(e.subjectId)&&(jp<3||jp>d.jp-2))errors.push('IPAS '+cls.name+' '+d.name+' JP '+jp+' di luar rentang.');
         if(spec.pkn.includes(e.subjectId)){
           const g=JSON.stringify([cls.id,e.assignmentId,e.sessionId]);
@@ -224,7 +245,12 @@
         if(spec.extra.dd)for(const [day,n] of Object.entries(spec.extra.ddJP)){
           const count=(attendance.get(key(spec.extra.dd,day))||new Set()).size;if(count!==n)errors.push('DD '+day+': '+count+' JP (wajib '+n+' JP).');
         }
-        for(const [k,ids] of dailySessions){const [tid,cid,day]=JSON.parse(k);const limit=sessionDayLimit(tid,cid,day);if(ids.size>limit)errors.push('Sesi '+(state.teachers.find(t=>t.id===tid)?.code||tid)+' '+(state.classes.find(c=>c.id===cid)?.name||cid)+' '+day+': maksimal '+limit+' sesi.');}
+      }
+      for(const [k,ids] of dailySessions){const [tid,cid,day]=JSON.parse(k);const limit=sessionDayLimit(tid,cid,day);if(ids.size>limit)errors.push('Sesi '+(state.teachers.find(t=>t.id===tid)?.code||tid)+' '+(state.classes.find(c=>c.id===cid)?.name||cid)+' '+day+': maksimal '+limit+' sesi.');}
+      for(const tid of spec.freeTeachers){
+        const t=state.teachers.find(t=>t.id===tid),active=getActiveDays();
+        if(active.length&&active.every(d=>(attendance.get(key(tid,d.name))||new Set()).size>0))errors.push(t?.code+' harus mempunyai minimal satu hari aktif tanpa mengajar.');
+        for(const d of active)if((t?.unavailableDays||[]).includes(d.name)&&(attendance.get(key(tid,d.name))||new Set()).size)errors.push(t?.code+' mengajar pada hari libur '+d.name+'.');
       }
       if(spec.mr){const a=attendance.get(key(spec.mr,'Kamis'))||new Set();for(let jp=1;jp<=4;jp++)if(!a.has(jp))errors.push('MR belum mengajar Kamis JP '+jp);}
       for(const list of groups.values()){
@@ -238,7 +264,7 @@
         }
         if(pair.length===2){
           const a=attendance.get(key(pair[0],day))||new Set(),b=attendance.get(key(pair[1],day))||new Set();
-          const both=[...a].filter(jp=>b.has(jp));if(both.length)notes.push('Piket '+day+' bersamaan pada JP '+both.join(', ')+'.');
+          const both=[...a].filter(jp=>b.has(jp));if(both.length)errors.push('Piket '+day+' bersamaan pada JP '+both.join(', ')+'.');
         }
       }
       for(const [k,arr] of attendance){
@@ -272,6 +298,21 @@
         for(const [day,n] of Object.entries(spec.extra.ddJP)){
           const d=getDayConfig(day), t=state.teachers.find(t=>t.id===spec.extra.dd), cap=d.active?Array.from({length:d.jp},(_,i)=>i+1).filter(jp=>teacherCanTeachSlot(t,day,jp)).length:0;
           if(cap<n)errors.push('DD '+day+': hanya '+cap+' JP tersedia, perlu '+n+' JP.');
+        }
+      }
+      for(const tid of spec.freeTeachers){
+        const t=state.teachers.find(t=>t.id===tid);
+        if(!getActiveDays().some(d=>(t.unavailableDays||[]).includes(d.name)))errors.push(t.code+': pilih minimal satu hari aktif libur di Data Guru agar generator mempertahankan hari kosong.');
+      }
+      for(const tid of spec.morning.teachers){
+        const t=state.teachers.find(t=>t.id===tid),asg=state.assignments.filter(a=>a.teacherId===tid&&spec.morning.subjects.includes(a.subjectId));
+        const caps=getActiveDays().map(d=>{const n=(spec.morning.slots[d.name]||[]).filter(jp=>teacherCanTeachSlot(t,d.name,jp)).length;return (spec.duty[d.name]||[]).includes(tid)?Math.min(n,4):n;});
+        const total=asg.reduce((s,a)=>s+Number(a.totalJP||0),0),cap=caps.reduce((s,n)=>s+n,0);
+        if(total>cap)errors.push(t.code+' MTK: '+total+' JP melebihi kapasitas sebelum Zuhur '+cap+' JP.');
+        const parts=asg.flatMap(a=>assignmentParts(a,state.subjects.find(s=>s.id===a.subjectId)));
+        for(const dur of [...new Set(parts)].sort((a,b)=>b-a)){
+          const count=parts.filter(n=>n>=dur).length,fit=caps.reduce((s,n)=>s+Math.floor(n/dur),0);
+          if(count>fit){errors.push(t.code+' MTK: '+count+' sesi minimal '+dur+' JP tidak muat sebelum Zuhur ('+fit+' sesi).');break;}
         }
       }
       for(const t of state.teachers)for(const r of teacherRequests(t))if(r.type==='required'&&specialTeacherBlocked(t,r.day,r.jp))errors.push(t.code+' request wajib '+r.day+' JP '+r.jp+' berlawanan dengan aturan khusus.');
@@ -309,11 +350,12 @@
       const enabled=specialOn(),pf=specialPreflight(),audit=auditSpecial(state.schedule);
       return `<div class="bg-white rounded-2xl border border-indigo-200 p-5 mb-4 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-bold text-indigo-900">Aturan Khusus Sekolah &amp; Guru Piket</h3><span class="text-xs font-bold ${enabled?'text-emerald-700':'text-slate-500'}">${enabled?'AKTIF':'NONAKTIF'}</span></div>
-        <p class="text-xs text-slate-600">Istirahat 1: Senin 10.30–10.45, Selasa–Jumat 09.45–10.00. Istirahat 2: Senin–Kamis 12.15–12.40, Jumat 12.15–13.00. IPAS JP 3 sampai sebelum 2 JP terakhir; PKN blok utuh 2 JP. MR Kamis JP 1–4 kelas XII, Jumat libur. RF Senin, SG Jumat, RN Rabu, MD Selasa libur. Guru piket mengajar 2–4 JP pada hari piket; jam bersamaan dan jeda panjang diminimalkan.</p>
+        <p class="text-xs text-slate-600">Istirahat 1: Senin 10.30–10.45, Selasa–Jumat 09.45–10.00. Istirahat 2: Senin–Kamis 12.15–12.40, Jumat 12.15–13.00. IPAS JP 3 sampai sebelum 2 JP terakhir; PKN blok utuh 2 JP. MR Kamis JP 1–4 kelas XII, Jumat libur. RF Senin, SG Jumat, RN Rabu, MD Selasa libur. Guru piket mengajar 2–4 JP pada hari piket dan tidak boleh mengajar bersamaan. NV, RZ, ND wajib punya minimal satu hari kosong; MTK AM dan DA selesai paling lambat 12.15 (sebelum istirahat Zuhur). RZ boleh dua sesi XII APHP pada hari sama. Jeda panjang diminimalkan.</p>
         <label class="flex items-center gap-2 text-xs font-semibold"><input id="mrOnlyThursdayPolicy" type="checkbox" ${state.schoolPolicy?.mrOnlyThursday?'checked':''} ${workerRunning?'disabled':''}> MR hanya boleh mengajar hari Kamis (selain Kamis libur)</label>
         <label class="flex items-center gap-2 text-xs font-semibold"><input id="additionalSchoolPolicy" type="checkbox" ${state.schoolPolicy?.additionalRules?'checked':''} ${workerRunning?'disabled':''}> Aktifkan aturan tambahan SU (Selasa/Jumat), DD (Senin XI TSM 4 JP + XII TSM 6 JP, Kamis XII TSM 8 JP), HK (Jumat libur).</label>
         <div class="flex flex-wrap gap-2"><button ${workerRunning?'disabled':''} onclick="setSpecialPolicy(true,document.getElementById('mrOnlyThursdayPolicy').checked,document.getElementById('additionalSchoolPolicy').checked)" class="bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg px-4 py-2 text-xs font-bold">${enabled?'Simpan pilihan aturan':'Aktifkan aturan khusus'}</button>${enabled?'<button onclick="setSpecialPolicy(false)" class="border rounded-lg px-4 py-2 text-xs font-bold">Nonaktifkan</button>':''}</div>
         ${enabled?`<div class="text-xs text-slate-700"><strong>Guru piket:</strong> ${Object.entries(SPECIAL_DUTY).map(([day,p])=>day+' '+p.join('/')).join(' • ')}</div>
+        <div class="text-xs text-slate-700"><strong>Hari kosong:</strong> ${FREE_DAY_CODES.map(code=>{const t=state.teachers.find(t=>normalizedCode(t.code)===code);return code+': '+(getActiveDays().filter(d=>(t?.unavailableDays||[]).includes(d.name)).map(d=>d.name).join(', ')||'belum dipilih');}).join(' • ')}</div>
         ${pf.errors.length?`<ul class="text-xs text-rose-700 list-disc pl-5">${pf.errors.map(e=>'<li>'+escapeHtml(e)+'</li>').join('')}</ul>`:''}
         ${pf.warnings.length?`<ul class="text-xs text-amber-800 list-disc pl-5">${pf.warnings.map(e=>'<li>'+escapeHtml(e)+'</li>').join('')}</ul>`:''}
         ${state.schedule?`<div class="text-xs ${audit.errors.length?'text-rose-700':'text-emerald-700'}">${audit.errors.length?'Jadwal saat ini: '+audit.errors.length+' pelanggaran aturan khusus. Generate ulang.':'Jadwal saat ini memenuhi aturan khusus mutlak.'}</div>${audit.errors.length?`<ul class="text-xs text-rose-700 list-disc pl-5">${audit.errors.slice(0,10).map(e=>'<li>'+escapeHtml(e)+'</li>').join('')}</ul>`:''}${audit.notes.length?`<ul class="text-xs text-amber-800 list-disc pl-5">${audit.notes.map(e=>'<li>'+escapeHtml(e)+'</li>').join('')}</ul>`:''}`:''}`:''}
@@ -2137,7 +2179,7 @@
             duration: dur,
             room: sub.room || '',
             firstPeriodOnly: !!(state.rules.enforceFirstPeriod && sub.firstPeriodOnly),
-            pkn: specialOn()&&isPKN(sub), ipas: specialOn()&&isIPAS(sub)
+            pkn: specialOn()&&isPKN(sub), ipas: specialOn()&&isIPAS(sub), morningMtk:isMorningRestricted(tch.id,sub.id)
           });
         });
       });
@@ -2162,12 +2204,13 @@
           const extra=policy.enabled?policy.extra:null;
           const classAllowed=(s,di)=>!extra||s.teacherId!==extra.dd||
             (activeDays[di].name==='Senin'?[extra.xi,extra.xiiTsm].includes(s.classId):activeDays[di].name==='Kamis'&&s.classId===extra.xiiTsm);
-          const maxSessions=(s,di)=>!rules.noSameTeacherSameClassSameDay?Infinity:extra&&(
+          const maxSessions=(s,di)=>!rules.noSameTeacherSameClassSameDay?Infinity:
+            ((policy.enabled&&s.teacherId===policy.rz&&s.classId===policy.xiiAphp)||(extra&&(
             (s.teacherId===extra.su&&s.classId===extra.xi&&['Selasa','Jumat'].includes(activeDays[di].name))||
-            (s.teacherId===extra.dd&&s.classId===extra.xiiTsm&&activeDays[di].name==='Kamis'))?2:1;
+            (s.teacherId===extra.dd&&s.classId===extra.xiiTsm&&activeDays[di].name==='Kamis'))))?2:1;
           const dailyBounds=(tid,di)=>{const day=activeDays[di].name;if(extra&&tid===extra.dd){const n=extra.ddJP[day]||0;return [n,n];}return duty(tid,di)?[2,4]:[0,Infinity];};
           const specialSlot=(s,di,jp)=>!policy.enabled||(classAllowed(s,di)&&(!s.ipas||(jp>=3&&jp<=activeDays[di].jp-2))&&
-            (s.teacherId!==policy.mr||activeDays[di].name!=='Kamis'||(jp<=4&&policy.xii.includes(s.classId))));
+            (s.teacherId!==policy.mr||activeDays[di].name!=='Kamis'||(jp<=4&&policy.xii.includes(s.classId)))&&(!s.morningMtk||(policy.morning?.slots[activeDays[di].name]||[]).includes(jp)));
           const extremeGap=(arr,di)=>{
             const d=activeDays[di],avail=Array.from({length:d.jp},(_,i)=>i+1).filter(jp=>!lockedMap[d.name+'_'+jp]);
             return avail.length>4&&arr.length===4&&[...avail.slice(0,2),...avail.slice(-2)].every(jp=>arr.includes(jp));
@@ -2307,6 +2350,9 @@
               if(prior[c.si]>=0&&!used[prior[c.si]])return false;
               if((ctd.get(c.ctd)||0)>=maxSessions(sessions[c.si],c.di))return false;
               for(const p of c.pos)if(co[c.ci][p]||to[c.ti][p]||(c.ri!==undefined&&ro[c.ri][p]))return false;
+              const pair=policy.enabled?(policy.duty[activeDays[c.di].name]||[]):[];
+              const partner=pair.includes(sessions[c.si].teacherId)?pair.find(tid=>tid!==sessions[c.si].teacherId):undefined;
+              if(partner&&c.pos.some(p=>to[tiById.get(partner)]?.[p]))return false;
               return true;
             }
             function apply(c,flag){
@@ -2436,7 +2482,7 @@
                 if (useRequests) {
                   const d=activeDays[di];
                   let avail=0;
-                  for(let jp=1;jp<=d.jp;jp++)if(!lockedMap[d.name+'_'+jp]&&!isBlocked(s.teacherId,di,jp))avail++;
+                  for(let jp=1;jp<=d.jp;jp++)if(!lockedMap[d.name+'_'+jp]&&!isBlocked(s.teacherId,di,jp)&&specialSlot(s,di,jp))avail++;
                   if(avail<s.duration)continue;
                 }
                 if (!classAllowed(s,di)||buckets[di].filter(x=>x.teacherId===s.teacherId).length>=maxSessions(s,di)) continue;
@@ -2579,11 +2625,12 @@
             }
             if(policy.enabled){
               const target=(tid,di)=>{for(const cls of classes)if(classDays[cls.id].some(l=>l.some(s=>!s.gap&&s.teacherId===tid)))conflictSlots.push({classId:cls.id,di});};
+              for(const tid of policy.freeTeachers||[])if((tDays[tid]?.size||0)>=numDays){hard+=8;for(let di=0;di<numDays;di++)target(tid,di);}
               for(let di=0;di<numDays;di++){
                 const pair=policy.duty[activeDays[di].name]||[];
                 const arr=tid=>[...new Set(tDayJPs[tid+'_'+di]||[])].sort((a,b)=>a-b);
                 for(const t of teachers){const [min,max]=dailyBounds(t.id,di),n=arr(t.id).length;if(n<min||n>max){hard+=8*(n<min?min-n:n-max);target(t.id,di);}}
-                if(computeSoft&&pair.length===2){const b=arr(pair[1]);policySoft+=100*arr(pair[0]).filter(jp=>b.includes(jp)).length;}
+                if(pair.length===2){const b=arr(pair[1]),overlap=arr(pair[0]).filter(jp=>b.includes(jp)).length;if(overlap){hard+=8*overlap;target(pair[0],di);target(pair[1],di);}}
                 for(const t of teachers){
                   const a=arr(t.id);
                   if(extremeGap(a,di)){hard+=8;target(t.id,di);}
@@ -3023,6 +3070,7 @@
         return { safe: false, reason: `${tch1.name} tidak tersedia hari ${day2}` };
       }
 
+      if(isMorningRestricted(e1.teacherId,e1.subjectId)&&!morningMtkSlotAllowed(day2,jp2))return {safe:false,reason:'MTK AM/DA harus sebelum Zuhur (12.15).'};
       if (!teacherCanTeachSlot(tch1,day2,jp2)) return {safe:false,reason:`${tch1?.name||'Guru'} tidak tersedia pada ${day2} JP ${jp2}`};
       if (teacherRequestAt(tch1,day1,jp1)==='required' && e2?.teacherId!==e1.teacherId) return {safe:false,reason:`${tch1?.name||'Guru'} wajib mengajar pada ${day1} JP ${jp1}`};
       // Cek bentrok guru & ruang di slot tujuan
@@ -3060,6 +3108,7 @@
         if ((tch2?.unavailableDays || []).includes(day1)) {
           return { safe: false, reason: `${tch2.name} tidak tersedia hari ${day1}` };
         }
+        if(isMorningRestricted(e2.teacherId,e2.subjectId)&&!morningMtkSlotAllowed(day1,jp1))return {safe:false,reason:'MTK AM/DA harus sebelum Zuhur (12.15).'};
         if (!teacherCanTeachSlot(tch2,day1,jp1)) return {safe:false,reason:`${tch2?.name||'Guru'} tidak tersedia pada ${day1} JP ${jp1}`};
         if (teacherRequestAt(tch2,day2,jp2)==='required' && e1.teacherId!==e2.teacherId) return {safe:false,reason:`${tch2?.name||'Guru'} wajib mengajar pada ${day2} JP ${jp2}`};
         for (const cls of state.classes) {
