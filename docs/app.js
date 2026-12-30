@@ -1,4 +1,4 @@
-// JadwalPintarHaikel — Update 2.6: Piket terbaru, satu hari kosong, MTK AM/DA pagi, Master Guru
+// JadwalPintarHaikel — Update 2.7: Tanda tangan Wakil Kepala Sekolah Bidang Kurikulum
     // =========================================================================
     // KONSTANTA & HELPER DASAR
     // =========================================================================
@@ -679,7 +679,9 @@
           academicYear: 'Tahun Ajaran 2026/2027',
           signCityDate: 'Pariaman, 13 Juli 2026',
           headmaster: 'Dr. H. Rahmat Hidayat, M.Pd.',
-          headmasterNip: '19680512 199403 1 006'
+          headmasterNip: '19680512 199403 1 006',
+          viceCurriculum: '',
+          viceCurriculumNip: ''
         },
         days: [
           { name: 'Senin', active: true, jp: 8 },
@@ -782,7 +784,9 @@
           academicYear: 'Tahun Ajaran 2026/2027',
           signCityDate: 'Pariaman, 13 Juli 2026',
           headmaster: 'Drs. H. Mulyadi, M.Pd.',
-          headmasterNip: '19670218 199303 1 004'
+          headmasterNip: '19670218 199303 1 004',
+          viceCurriculum: '',
+          viceCurriculumNip: ''
         },
         days: [
           { name: 'Senin', active: true, jp: 8 },
@@ -886,7 +890,9 @@
           academicYear: 'Tahun Ajaran 2026/2027',
           signCityDate: 'Aur Malintang, 13 Juli 2026',
           headmaster: 'Drs. H. Syahrul, M.Pd.',
-          headmasterNip: '19660814 199203 1 005'
+          headmasterNip: '19660814 199203 1 005',
+          viceCurriculum: '',
+          viceCurriculumNip: ''
         },
         days: [
           { name: 'Senin', active: true, jp: 8 },
@@ -1426,6 +1432,14 @@
             <div>
               <label class="block text-xs font-semibold text-slate-700 mb-1">NIP Kepala Sekolah</label>
               <input type="text" value="${escapeHtml(state.school.headmasterNip)}" onchange="updateSchoolField('headmasterNip', this.value)" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 outline-none" />
+            </div>
+            <div>
+              <label for="viceCurriculumName" class="block text-xs font-semibold text-slate-700 mb-1">Nama Wakil Kepala Sekolah Bidang Kurikulum</label>
+              <input id="viceCurriculumName" type="text" value="${escapeHtml(state.school.viceCurriculum)}" onchange="updateSchoolField('viceCurriculum', this.value)" placeholder="Nama lengkap &amp; gelar" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 outline-none" />
+            </div>
+            <div>
+              <label for="viceCurriculumNip" class="block text-xs font-semibold text-slate-700 mb-1">NIP Wakil Kurikulum</label>
+              <input id="viceCurriculumNip" type="text" value="${escapeHtml(state.school.viceCurriculumNip)}" onchange="updateSchoolField('viceCurriculumNip', this.value)" placeholder="NIP (bila ada)" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 outline-none" />
             </div>
           </div>
         </div>
@@ -3221,6 +3235,9 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-1.5">
+              ${IS_ADMIN ? `<button onclick="showQuickKopPanel=!showQuickKopPanel; renderTab4(); window.lucide?.createIcons();" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer">
+                <i data-lucide="settings-2" class="w-3.5 h-3.5"></i> Atur Kop & TTD
+              </button>` : ''}
               ${viewMode==='teacherMaster'? `
               <button onclick="exportTeacherMasterXlsx()" class="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold cursor-pointer"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Unduh Excel (.xlsx)</button>
               <button onclick="exportTeacherMasterPDF()" class="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer"><i data-lucide="file-down" class="w-4 h-4"></i> Unduh PDF</button>
@@ -3229,9 +3246,7 @@
               <button onclick="exportCSV()" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer">
                 <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Ekspor CSV/Excel
               </button>
-              ${IS_ADMIN ? `<button onclick="showQuickKopPanel=!showQuickKopPanel; renderTab4(); window.lucide?.createIcons();" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer">
-                <i data-lucide="settings-2" class="w-3.5 h-3.5"></i> Atur Kop & TTD
-              </button>` : ''}
+
               <select onchange="changePrintCellMode(this.value)" class="px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium">
                 <option value="subject" ${state.printSettings.cellMode==='subject'?'selected':''}>Nama Mapel Saja</option>
                 <option value="subject_teacher" ${state.printSettings.cellMode==='subject_teacher'?'selected':''}>Nama Mapel + Guru</option>
@@ -3253,15 +3268,23 @@
             </div>
           </div>
 
-          ${IS_ADMIN && showQuickKopPanel && activeCls ? `
+          ${IS_ADMIN && showQuickKopPanel ? `
             <div class="pt-3 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 bg-slate-50 p-3 rounded-xl">
               <input value="${escapeHtml(state.school.printTitle)}" onchange="updateSchoolField('printTitle', this.value)" placeholder="Judul Cetak" class="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs" />
               <input value="${escapeHtml(state.school.academicYear)}" onchange="updateSchoolField('academicYear', this.value)" placeholder="Tahun Ajaran" class="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs" />
               <input value="${escapeHtml(state.school.signCityDate)}" onchange="updateSchoolField('signCityDate', this.value)" placeholder="Kota & Tanggal" class="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs" />
               <input value="${escapeHtml(state.school.headmaster)}" onchange="updateSchoolField('headmaster', this.value)" placeholder="Nama Kepsek" class="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs" />
               <input value="${escapeHtml(state.school.headmasterNip)}" onchange="updateSchoolField('headmasterNip', this.value)" placeholder="NIP Kepsek" class="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs" />
+              <label class="text-xs font-semibold text-slate-700 flex flex-col gap-1">Nama Wakil Kurikulum
+                <input value="${escapeHtml(state.school.viceCurriculum)}" onchange="updateSchoolField('viceCurriculum', this.value)" placeholder="Nama lengkap &amp; gelar" class="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs" />
+              </label>
+              <label class="text-xs font-semibold text-slate-700 flex flex-col gap-1">NIP Wakil Kurikulum
+                <input value="${escapeHtml(state.school.viceCurriculumNip)}" onchange="updateSchoolField('viceCurriculumNip', this.value)" placeholder="NIP (bila ada)" class="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs" />
+              </label>
+              ${activeCls&&viewMode==='class'?`
               <input value="${escapeHtml(activeCls.homeroom)}" onchange="activeClsHomeroom('homeroom', this.value)" placeholder="Wali Kelas ${escapeHtml(activeCls.name)}" class="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs" />
               <input value="${escapeHtml(activeCls.homeroomNip)}" onchange="activeClsHomeroom('homeroomNip', this.value)" placeholder="NIP Wali Kelas" class="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs" />
+              `:''}
             </div>
           ` : ''}
 
@@ -3507,6 +3530,29 @@
       return {teachers,days};
     }
 
+    // Pengaturan nama/NIP resmi saja; tempat tanda tangan dibiarkan kosong.
+    function scheduleSignatories(cls=null){
+      const school=state.school||{},dash='........................................',date=String(school.signCityDate||'........................');
+      const list=[
+        {intro:'Mengetahui,',role:'Kepala Sekolah',name:String(school.headmaster||dash),nip:String(school.headmasterNip||'-')},
+        {intro:cls?' ':date,role:'Wakil Kepala Sekolah Bidang Kurikulum',name:String(school.viceCurriculum||dash),nip:String(school.viceCurriculumNip||'-')}
+      ];
+      if(cls)list.push({intro:date,role:'Wali Kelas '+String(cls.name||''),name:String(cls.homeroom||dash),nip:String(cls.homeroomNip||'-')});
+      return list;
+    }
+    function buildPrintSignatureHTML(cls=null,compact=false){
+      const signs=scheduleSignatories(cls);
+      return `<div class="print-ttd" style="display:grid;grid-template-columns:repeat(${signs.length},minmax(0,1fr));gap:12px;text-align:center;align-items:start;margin-top:${compact?18:16}px;padding:0 8px;break-inside:avoid;page-break-inside:avoid;font-size:${compact?11:11}px;line-height:1.28;">
+        ${signs.map(s=>`<div style="min-width:0;overflow-wrap:anywhere;">
+          <div style="min-height:14px;">${s.intro.trim()?escapeHtml(s.intro):'&nbsp;'}</div>
+          <div style="min-height:29px;font-weight:600;">${escapeHtml(s.role)}</div>
+          <div class="ttd-space" style="height:${compact?48:50}px;"></div>
+          <div style="font-weight:700;text-decoration:underline;">${escapeHtml(s.name)}</div>
+          <div style="font-size:10px;">NIP. ${escapeHtml(s.nip)}</div>
+        </div>`).join('')}
+      </div>`;
+    }
+
     function teacherMasterStyles(){
       return `<style>
         #mainContent:has(#tab4:not(.hidden) .teacher-master-view){max-width:none}
@@ -3594,7 +3640,8 @@
           const label=model.teachers.length>24?`Guru ${i+1}–${i+teachers.length} dari ${model.teachers.length}`:'';
           parts.push(`<div class="teacher-master-print"><h2>${escapeHtml(state.school.printTitle||'JADWAL PELAJARAN')} — MASTER GURU</h2>
             <div class="tm-print-meta">${escapeHtml(state.school.name||'')} | ${escapeHtml(state.school.academicYear||'')} | ${escapeHtml(state.school.jpDuration)} menit/JP</div>
-            ${teacherMasterDayHTML(section,teachers,true,label)}</div>`);
+            ${teacherMasterDayHTML(section,teachers,true,label)}
+            ${buildPrintSignatureHTML(null,true)}</div>`);
         }
       }
       return teacherMasterStyles()+parts.join('');
@@ -3640,6 +3687,18 @@
         }
         if(day!==days[days.length-1])push(9,()=> '');
       }
+      const signs=scheduleSignatories(),cols=teachers.length+2,mid=Math.floor(cols/2);
+      function signatureRow(a,b,height,style=6){
+        push(height,()=>cell(1,a,style)+cell(mid+1,b,style));
+        if(mid>1)merges.push('A'+row+':'+tmColumn(mid)+row);
+        if(cols-mid>1)merges.push(tmColumn(mid+1)+row+':'+last+row);
+      }
+      push(12,()=> '');
+      signatureRow(signs[0].intro,signs[1].intro,20);
+      signatureRow(signs[0].role,signs[1].role,30,5);
+      signatureRow('','',45);
+      signatureRow(signs[0].name,signs[1].name,26,5);
+      signatureRow('NIP. '+signs[0].nip,'NIP. '+signs[1].nip,20);
       return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:${last}${row}"/><sheetViews><sheetView showGridLines="0" workbookViewId="0"><pane xSplit="2" ySplit="4" topLeftCell="C5" activePane="bottomRight" state="frozen"/><selection pane="bottomRight" activeCell="C5" sqref="C5"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="16"/><cols><col min="1" max="1" width="5" customWidth="1"/><col min="2" max="2" width="17" customWidth="1"/><col min="3" max="${teachers.length+2}" width="12" customWidth="1"/></cols><sheetData>${rows.join('')}</sheetData><mergeCells count="${merges.length}">${merges.map(x=>`<mergeCell ref="${x}"/>`).join('')}</mergeCells><printOptions horizontalCentered="1"/><pageMargins left="0.2" right="0.2" top="0.3" bottom="0.3" header="0.1" footer="0.1"/><pageSetup paperSize="8" orientation="landscape" fitToWidth="1" fitToHeight="${days.length===1?1:0}"/></worksheet>`;
     }
@@ -3762,7 +3821,8 @@
         for(const [txt,width] of heads){rect(x,y,width,25,colors.header);cellText(txt,x,y,width,25,9.1,true,colors.white);x+=width;}
         y+=25;
         const n=d.rows.filter(r=>r.type!=='break').length,breaks=d.rows.length-n,brh=22;
-        const rh=Math.min(52,(H-M-32-y-breaks*brh)/Math.max(1,n));
+        const signatureHeight=119;
+        const rh=Math.min(49,(H-M-signatureHeight-y-breaks*brh)/Math.max(1,n));
         for(const r of d.rows){
           if(r.type==='break'){
             rect(M,y,tableW,brh,colors.amber);
@@ -3777,6 +3837,15 @@
             cellText(locked?r.locked:entries.map(e=>e.subject+'\n'+e.className).join('\n'),x,y,cw,rh,8.1,false,conflict?colors.redInk:colors.ink);x+=cw;
           }
           y+=rh;
+        }
+        const signs=scheduleSignatories(),sigY=y+10,sigW=Math.min(360,tableW/2-20);
+        for(let i=0;i<signs.length;i++){
+          const sig=signs[i],sx=M+tableW*(i===0?0.25:0.75)-sigW/2;
+          cellText(sig.intro,sx,sigY,sigW,17,10.5);
+          cellText(sig.role,sx,sigY+17,sigW,22,11,true);
+          // A blank area of 39pt is left for the authorized person's actual signature.
+          cellText(sig.name,sx,sigY+78,sigW,18,11,true);
+          cellText('NIP. '+sig.nip,sx,sigY+96,sigW,13,9.5);
         }
         const stream=ops.join('\n')+'\n',contents=add('<< /Length '+stream.length+' >>\nstream\n'+stream+'endstream');
         const page=add('<< /Type /Page /Parent '+pagesObj+' 0 R /MediaBox [0 0 '+W+' '+H+'] /Resources << /Font << /F1 '+regular+' 0 R /F2 '+bold+' 0 R >> >> /Contents '+contents+' 0 R >>');
@@ -3867,22 +3936,7 @@
             </thead>
             <tbody>${tbody}</tbody>
           </table>
-          <div class="print-ttd">
-            <div>
-              <div>Mengetahui,</div>
-              <div>Kepala Sekolah</div>
-              <div class="ttd-space"></div>
-              <div style="font-weight:700;text-decoration:underline;">${escapeHtml(state.school.headmaster || '........................................')}</div>
-              <div style="font-size:11px;">NIP. ${escapeHtml(state.school.headmasterNip || '-')}</div>
-            </div>
-            <div>
-              <div>${escapeHtml(state.school.signCityDate || '........................')}</div>
-              <div>Wali Kelas ${escapeHtml(cls.name)}</div>
-              <div class="ttd-space"></div>
-              <div style="font-weight:700;text-decoration:underline;">${escapeHtml(cls.homeroom || '........................................')}</div>
-              <div style="font-size:11px;">NIP. ${escapeHtml(cls.homeroomNip || '-')}</div>
-            </div>
-          </div>
+          ${buildPrintSignatureHTML(cls)}
         </div>
       `;
     }
@@ -3975,22 +4029,7 @@
             </thead>
             <tbody>${tbody}</tbody>
           </table>
-          <div class="print-ttd">
-            <div>
-              <div>Mengetahui,</div>
-              <div>Kepala Sekolah</div>
-              <div class="ttd-space"></div>
-              <div style="font-weight:700;text-decoration:underline;">${escapeHtml(state.school.headmaster || '........................................')}</div>
-              <div style="font-size:10px;">NIP. ${escapeHtml(state.school.headmasterNip || '-')}</div>
-            </div>
-            <div>
-              <div>${escapeHtml(state.school.signCityDate || '........................')}</div>
-              <div>Wakil Kurikulum / Pengelola Jadwal</div>
-              <div class="ttd-space"></div>
-              <div style="font-weight:700;text-decoration:underline;">........................................</div>
-              <div style="font-size:10px;">NIP. -</div>
-            </div>
-          </div>
+          ${buildPrintSignatureHTML(null,true)}
         </div>
       `;
     }
