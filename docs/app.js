@@ -1,4 +1,4 @@
-// JadwalPintarHaikel — Update 2.8: NV pagi Senin/Jumat, libur Selasa atau Rabu, piket Kamis
+// JadwalPintarHaikel — Update 2.9: Beban & Keadilan Guru hanya untuk admin
     // =========================================================================
     // KONSTANTA & HELPER DASAR
     // =========================================================================
@@ -1115,7 +1115,8 @@
       document.querySelectorAll('[data-guest-only]').forEach(el => el.hidden = IS_ADMIN);
       document.getElementById('saveCloudButton').hidden = !IS_ADMIN;
       document.getElementById('navScheduleLabel').textContent = IS_ADMIN ? '4. Jadwal & Editor' : 'Jadwal Pelajaran';
-      document.getElementById('navFairnessLabel').textContent = IS_ADMIN ? '5. Keadilan Guru' : 'Beban Guru';
+      document.getElementById('navFairnessLabel').textContent = '5. Keadilan Guru';
+      applyFairnessAccess();
       if (IS_ADMIN) {
         draftKey = 'JadwalPintarHaikel_draft_' + window.JADWAL_CONFIG.supabaseUrl + '_' + adminUser.id;
         try {
@@ -1150,6 +1151,8 @@
             // Logout dari tab lain: hentikan editor dan pertahankan draft.
             document.querySelectorAll('[data-admin-only]').forEach(el => el.hidden = true);
             document.getElementById('saveCloudButton').hidden = true;
+            document.getElementById('navScheduleLabel').textContent='Jadwal Pelajaran';
+            applyFairnessAccess();
             updateCloudStatus('Sesi admin berakhir. Unduh draft jika perlu, lalu login kembali.', 'warning');
             document.getElementById('reloadCloudButton').hidden = false;
             document.querySelectorAll('[data-guest-only]').forEach(el => el.hidden = false);
@@ -1277,8 +1280,23 @@
     // =========================================================================
     // NAVIGASI TAB
     // =========================================================================
+    // Hanya admin terverifikasi yang melihat menu/panel Keadilan Guru.
+    // Dipanggil juga saat startup dan logout agar hasil render lama dibersihkan.
+    function applyFairnessAccess(){
+      document.querySelectorAll('.nav-tab').forEach(btn=>{
+        if(btn.dataset.tab==='tab5')btn.hidden=!IS_ADMIN;
+      });
+      const panel=document.getElementById('tab5');
+      if(panel){
+        panel.hidden=!IS_ADMIN;
+        if(!IS_ADMIN){panel.innerHTML='';panel.classList.add('hidden');}
+      }
+    }
+
     function switchTab(tabId) {
-      if (!IS_ADMIN && !['tab4','tab5'].includes(tabId)) tabId = 'tab4';
+      if(!IS_ADMIN)tabId='tab4';
+      if(!['tab1','tab2','tab3','tab4','tab5'].includes(tabId))tabId='tab4';
+      applyFairnessAccess();
       currentTab = tabId;
       document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
       const activePanel = document.getElementById(tabId);
@@ -1297,6 +1315,7 @@
     }
 
     function renderCurrentTab() {
+      if(!IS_ADMIN&&currentTab!=='tab4'){switchTab('tab4');return;}
       document.getElementById('headerBadgeLevel').textContent = state.school.level || 'SMP';
       if (currentTab === 'tab1') renderTab1();
       else if (currentTab === 'tab2') renderTab2();
@@ -4128,6 +4147,7 @@
     // TAB 5: KEADILAN GURU
     // =========================================================================
     function computeTeacherFairnessStats() {
+      if(!IS_ADMIN)return [];
       const activeDays = getActiveDays();
       const stats = state.teachers.map(t => {
         let totalJP = 0;
@@ -4246,6 +4266,7 @@
 
     function renderTab5() {
       const el = document.getElementById('tab5');
+      if(!IS_ADMIN){applyFairnessAccess();return;}
       const activeDays = getActiveDays();
       const stats = computeTeacherFairnessStats();
       const currentConflicts = getDetailedConflicts();
@@ -4365,6 +4386,7 @@
     // =========================================================================
     // INIT
     // =========================================================================
+    applyFairnessAccess(); // defensif untuk index.html lama dan saat verifikasi login belum selesai
     initializeCloud().catch(err => {
       console.error(err);
       updateCloudStatus('Gagal memuat aplikasi. Muat ulang halaman.', 'error');
