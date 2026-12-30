@@ -1,4 +1,4 @@
-// JadwalPintarHaikel — Update 2.4: DD Senin dan Kamis saja dan Jadwal Istirahat (Admin)
+// JadwalPintarHaikel — Update 2.5: Master Guru semua hari, unduh Excel dan cetak PDF
     // =========================================================================
     // KONSTANTA & HELPER DASAR
     // =========================================================================
@@ -12,10 +12,11 @@
 
     let currentTab = 'tab1';
     let currentSubTab = 'classes';
-    let viewMode = 'class'; // 'class' | 'teacher' | 'master'
+    let viewMode = 'teacherMaster'; // 'class' | 'teacher' | 'master' | 'teacherMaster'
     let selectedClassId = null;
     let selectedTeacherId = null;
     let selectedMasterDay = 'Senin';
+    let selectedTeacherMasterDay = 'ALL';
     let filterAssignClassId = 'ALL';
     let editorSelectedSlot = null; // { day, jp }
     let showQuickKopPanel = false;
@@ -1102,6 +1103,7 @@
       if (!active.some(d => d.name === selectedMasterDay)) {
         selectedMasterDay = active[0]?.name || 'Senin';
       }
+      if (selectedTeacherMasterDay !== 'ALL' && !active.some(d=>d.name===selectedTeacherMasterDay)) selectedTeacherMasterDay='ALL';
     }
 
     function loadPreset(level) {
@@ -3140,7 +3142,8 @@
                 ${[
                   { id: 'class', label: 'Per Kelas' },
                   { id: 'teacher', label: 'Per Guru' },
-                  { id: 'master', label: 'Master Harian' }
+                  { id: 'master', label: 'Master Kelas' },
+                  { id: 'teacherMaster', label: 'Master Guru' }
                 ].map(m => `
                   <button onclick="viewMode='${m.id}'; editorSelectedSlot=null; renderTab4(); window.lucide?.createIcons();" class="px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
                     viewMode === m.id ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
@@ -3156,6 +3159,11 @@
                 <select onchange="selectedTeacherId=this.value; renderTab4(); window.lucide?.createIcons();" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold">
                   ${state.teachers.map(t => `<option value="${t.id}" ${t.id===selectedTeacherId?'selected':''}>${escapeHtml(t.name)} (${escapeHtml(t.code)})</option>`).join('')}
                 </select>
+              ` : viewMode === 'teacherMaster' ? `
+                <select aria-label="Filter hari Master Guru" onchange="selectedTeacherMasterDay=this.value; renderTab4(); window.lucide?.createIcons();" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold">
+                  <option value="ALL" ${selectedTeacherMasterDay==='ALL'?'selected':''}>Semua Hari</option>
+                  ${activeDays.map(d=>`<option value="${d.name}" ${selectedTeacherMasterDay===d.name?'selected':''}>${escapeHtml(d.name)}</option>`).join('')}
+                </select>
               ` : `
                 <select onchange="selectedMasterDay=this.value; renderTab4(); window.lucide?.createIcons();" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold">
                   ${activeDays.map(d => `<option value="${d.name}" ${d.name===selectedMasterDay?'selected':''}>${d.name}</option>`).join('')}
@@ -3164,6 +3172,11 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-1.5">
+              ${viewMode==='teacherMaster'? `
+              <button onclick="exportTeacherMasterXlsx()" class="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold cursor-pointer"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Unduh Excel (.xlsx)</button>
+              <button onclick="exportTeacherMasterPDF()" class="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer"><i data-lucide="file-down" class="w-4 h-4"></i> Unduh PDF</button>
+              <button onclick="executePrintTeacherMaster()" class="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold cursor-pointer"><i data-lucide="printer" class="w-4 h-4"></i> Cetak / Simpan PDF</button>
+              ` : `
               <button onclick="exportCSV()" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer">
                 <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Ekspor CSV/Excel
               </button>
@@ -3185,8 +3198,9 @@
                 <i data-lucide="files" class="w-3.5 h-3.5"></i> Cetak Semua Kelas
               </button>
                             <button onclick="executePrintMasterAllDays()" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold cursor-pointer">
-                <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i> Cetak Master Harian
+                <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i> Cetak Master Kelas
               </button>
+              `}
             </div>
           </div>
 
@@ -3217,7 +3231,7 @@
             ${IS_ADMIN ? `<p class="text-xs text-slate-500">Klik tombol <strong>Buat Jadwal</strong> di header untuk menyusun jadwal otomatis.</p>
             <button onclick="quickGenerateFromHeader()" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer">Buat Jadwal Sekarang</button>` : '<p class="text-xs text-slate-500">Jadwal belum diterbitkan oleh admin.</p>'}
           </div>
-        ` : viewMode === 'class' ? renderScheduleTableClass() : viewMode === 'teacher' ? renderScheduleTableTeacher() : renderScheduleTableMaster()}
+        ` : viewMode === 'class' ? renderScheduleTableClass() : viewMode === 'teacher' ? renderScheduleTableTeacher() : viewMode==='teacherMaster' ? renderScheduleTeacherMaster() : renderScheduleTableMaster()}
       `;
     }
 
@@ -3414,6 +3428,329 @@
           </table>
         </div>
       `;
+    }
+
+    // =========================================================================
+    // MASTER GURU — satu matriks data untuk tampilan, PDF dan unduhan Excel.
+    // Tidak mengubah jadwal, permintaan guru, atau data Supabase.
+    // =========================================================================
+    function getTeacherMasterModel(dayFilter=selectedTeacherMasterDay) {
+      const teachers=state.teachers.slice().sort((a,b)=>String(a.code||a.name||'').localeCompare(String(b.code||b.name||''),'id',{numeric:true,sensitivity:'base'})||String(a.name||'').localeCompare(String(b.name||''),'id'));
+      const subjects=new Map(state.subjects.map(s=>[s.id,s]));
+      const days=getActiveDays().filter(d=>dayFilter==='ALL'||d.name===dayFilter).map(d=>{
+        const timeline=getDayTimeline(d.name), rows=[];
+        for(let jp=1;jp<=Number(d.jp);jp++){
+          const locked=isSlotLocked(d.name,jp);
+          const byTeacher=new Map();
+          if(!locked)for(const cls of state.classes){
+            const entry=state.schedule?.[cls.id]?.[d.name]?.[jp];
+            if(!entry)continue;
+            const sub=subjects.get(entry.subjectId);
+            const value={subject:String(sub?.code||sub?.name||entry.subjectId||'?'),className:String(cls.name||cls.id),subjectName:String(sub?.name||''),room:String(entry.room||'')};
+            if(!byTeacher.has(entry.teacherId))byTeacher.set(entry.teacherId,[]);
+            byTeacher.get(entry.teacherId).push(value);
+          }
+          rows.push({type:locked?'locked':'lesson',jp,time:timeline.slots[jp]?.label||'',locked:locked?String(locked.label||'Kegiatan sekolah'):'',cells:teachers.map(t=>byTeacher.get(t.id)||[])});
+          for(const b of timeline.byJP[jp]||[])rows.push({type:'break',time:b.start+'–'+b.end,label:String(b.label||'ISTIRAHAT')+' — '+b.start+'–'+b.end+' ('+b.duration+' menit)'});
+        }
+        return {name:d.name,rows,warnings:timeline.errors};
+      });
+      return {teachers,days};
+    }
+
+    function teacherMasterStyles(){
+      return `<style>
+        #mainContent:has(#tab4:not(.hidden) .teacher-master-view){max-width:none}
+        .teacher-master-view{background:#fff;border:1px solid #d4dce6;border-radius:12px;padding:12px;min-width:0}
+        .teacher-master-scroller{overflow:auto;max-height:76vh;isolation:isolate;overscroll-behavior:contain}
+        .teacher-master-day{margin-bottom:16px}
+        .teacher-master-day:last-child{margin-bottom:0}
+        .teacher-master-day h3{font:700 14px/1.3 Arial,sans-serif;color:#172033;margin:0 0 5px}
+        .teacher-master-table{border-collapse:separate;border-spacing:0;table-layout:fixed;width:100%;font:11px/1.25 Arial,sans-serif;color:#182232;background:#fff;border-left:1px solid #bfc6d0;border-top:1px solid #bfc6d0}
+        .teacher-master-table th,.teacher-master-table td{box-sizing:border-box;text-align:center;vertical-align:middle;white-space:normal;overflow-wrap:anywhere;border:0;border-right:1px solid #bfc6d0;border-bottom:1px solid #bfc6d0;padding:4px 3px}
+        .teacher-master-table th{background:#253347;color:#fff;font-weight:700;position:sticky;top:0;z-index:2;padding:4px 3px;height:25px}
+        .teacher-master-table td{height:35px}
+        .teacher-master-table .tm-jp,.teacher-master-table .tm-time{position:sticky;background:#f7f9fc;z-index:1;color:#253347}
+        .teacher-master-table .tm-jp{left:0;font-weight:700}
+        .teacher-master-table .tm-time{left:32px;white-space:nowrap;font-size:10px;box-shadow:1px 0 #bac5d3}
+        .teacher-master-table th.tm-jp,.teacher-master-table th.tm-time{background:#253347;color:#fff;z-index:3}
+        .teacher-master-table .tm-break td{background:#fff0c7;color:#65470d;text-align:center;font-weight:600;height:22px;padding:3px}
+        .teacher-master-table .tm-locked td:not(.tm-jp):not(.tm-time){background:#f4f5f7;color:#465264}
+        .teacher-master-table .tm-subject{display:block;font-weight:600}
+        .teacher-master-table .tm-class{display:block}
+        .teacher-master-table .tm-clash{background:#fee2e2;color:#991b1b}
+        .teacher-master-table .tm-clash div+div{border-top:1px solid #ef9a9a;margin-top:2px;padding-top:2px}
+        .teacher-master-print{font-family:Arial,sans-serif;color:#182232;background:#fff}
+        .teacher-master-print h2{font-size:14pt;line-height:1.15;margin:0 0 2mm;text-align:center}
+        .teacher-master-print .tm-print-meta{font-size:9pt;text-align:center;margin:0 0 4mm}
+        @media print{
+          @page teacherMaster{size:A3 landscape;margin:8mm}
+          .teacher-master-print{page:teacherMaster;break-after:page;page-break-after:always}
+          .teacher-master-print:last-child{break-after:auto;page-break-after:auto}
+          .teacher-master-print .teacher-master-day{margin:0}
+          .teacher-master-print .teacher-master-table{min-width:0!important;width:100%;font-size:8.5pt;line-height:1.2}
+          .teacher-master-print .teacher-master-table th,.teacher-master-print .teacher-master-table td{position:static!important;box-shadow:none!important;print-color-adjust:exact;-webkit-print-color-adjust:exact;border-color:#a6adb7;padding:1.1mm 0.65mm;break-inside:avoid}
+          .teacher-master-print .teacher-master-table th{height:7mm;background:#253347!important;color:#fff!important}
+          .teacher-master-print .teacher-master-table td{height:9mm}
+          .teacher-master-print .teacher-master-table .tm-time{font-size:7.5pt}
+          .teacher-master-print .teacher-master-table .tm-break td{height:6mm;background:#fff0c7!important}
+          .teacher-master-print .teacher-master-table .tm-locked td:not(.tm-jp):not(.tm-time){background:#f4f5f7!important}
+          .teacher-master-print .teacher-master-day h3{font-size:12pt;margin-bottom:2mm}
+        }
+      </style>`;
+    }
+
+    function teacherMasterDayHTML(day,teachers,isPrint=false,groupLabel=''){
+      const cols=teachers.length+2;
+      const columnWidths=isPrint?`<col style="width:3%"><col style="width:7%">`:`<col style="width:32px"><col style="width:90px">`;
+      const head=`<thead><tr><th class="tm-jp" scope="col">JP</th><th class="tm-time" scope="col">Waktu</th>${teachers.map(t=>`<th scope="col" title="${escapeHtml(t.name||'')}">${escapeHtml(t.code||t.name||'—')}</th>`).join('')}</tr></thead>`;
+      const rows=day.rows.map(r=>{
+        if(r.type==='break')return `<tr class="tm-break"><td colspan="${cols}">${escapeHtml(r.label)}</td></tr>`;
+        return `<tr class="${r.type==='locked'?'tm-locked':''}">
+          <td class="tm-jp">${r.jp}</td><td class="tm-time">${escapeHtml(r.time)}</td>
+          ${r.cells.map(entries=>{
+            if(r.type==='locked')return `<td>${escapeHtml(r.locked)}</td>`;
+            if(!entries.length)return '<td></td>';
+            return `<td${entries.length>1?' class="tm-clash"':''}>${entries.map(e=>`<div title="${escapeHtml([e.subjectName,e.className,e.room].filter(Boolean).join(' • '))}"><span class="tm-subject">${escapeHtml(e.subject)}</span><span class="tm-class">${escapeHtml(e.className)}</span></div>`).join('')}</td>`;
+          }).join('')}</tr>`;
+      }).join('');
+      return `<section class="teacher-master-day">
+        <h3>${escapeHtml(day.name.toUpperCase())}${groupLabel?' — '+escapeHtml(groupLabel):''}</h3>
+        ${day.warnings.length?`<div style="color:#b91c1c;font-size:11px;padding:4px 0;">${escapeHtml(day.warnings.join(' • '))}</div>`:''}
+        <table class="teacher-master-table" aria-label="Jadwal guru hari ${escapeHtml(day.name)}" style="${isPrint?'':'min-width:'+Math.max(240,122+70*teachers.length)+'px'}">
+          <colgroup>${columnWidths}${teachers.map(()=>'<col>').join('')}</colgroup>${head}<tbody>${rows}</tbody>
+        </table>
+      </section>`;
+    }
+
+    function renderScheduleTeacherMaster(){
+      const model=getTeacherMasterModel();
+      if(!model.teachers.length||!model.days.length)return '<div class="bg-white rounded-xl border border-slate-200 p-6 text-sm text-slate-600">Data guru atau hari aktif belum tersedia.</div>';
+      return `${teacherMasterStyles()}<div class="teacher-master-view">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div><h2 class="text-sm font-bold text-slate-900">Rekap Jadwal Semua Guru</h2><p class="text-xs text-slate-500">${model.teachers.length} guru • ${model.days.length} hari • Kode mapel / kelas</p></div>
+          <span class="text-xs text-slate-500">Geser tabel ke samping untuk melihat semua guru.</span>
+        </div>
+        <div class="teacher-master-scroller" tabindex="0" role="region" aria-label="Rekap jadwal semua guru">${model.days.map(d=>teacherMasterDayHTML(d,model.teachers)).join('')}</div>
+      </div>`;
+    }
+
+    function buildTeacherMasterPrintHTML(){
+      const model=getTeacherMasterModel(),parts=[];
+      // A3: maksimal 24 guru per halaman, agar kode dan kelas tetap terbaca.
+      for(const day of model.days){
+        for(let i=0;i<model.teachers.length;i+=24){
+          const teachers=model.teachers.slice(i,i+24);
+          const section={...day,rows:day.rows.map(r=>r.cells?{...r,cells:r.cells.slice(i,i+24)}:r)};
+          const label=model.teachers.length>24?`Guru ${i+1}–${i+teachers.length} dari ${model.teachers.length}`:'';
+          parts.push(`<div class="teacher-master-print"><h2>${escapeHtml(state.school.printTitle||'JADWAL PELAJARAN')} — MASTER GURU</h2>
+            <div class="tm-print-meta">${escapeHtml(state.school.name||'')} | ${escapeHtml(state.school.academicYear||'')} | ${escapeHtml(state.school.jpDuration)} menit/JP</div>
+            ${teacherMasterDayHTML(section,teachers,true,label)}</div>`);
+        }
+      }
+      return teacherMasterStyles()+parts.join('');
+    }
+
+    function executePrintTeacherMaster(){
+      if(!state.schedule){showToast('Buat jadwal terlebih dahulu.','warning');return;}
+      const model=getTeacherMasterModel();
+      if(!model.teachers.length||!model.days.length){showToast('Data guru atau hari aktif belum tersedia.','warning');return;}
+      document.getElementById('printArea').innerHTML=buildTeacherMasterPrintHTML();
+      window.print();
+    }
+
+    // Excel Open XML (.xlsx), mandiri di browser tanpa CDN/perpustakaan luar.
+    // Sel teks memakai inlineStr: bukan formula (aman dari formula injection).
+    function tmXML(s){
+      return String(s??'').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
+    }
+    function tmColumn(n){let s='';while(n>0){n--;s=String.fromCharCode(65+n%26)+s;n=Math.floor(n/26);}return s;}
+    function tmMakeSheet(days,teachers){
+      const last=tmColumn(teachers.length+2),rows=[],merges=[];
+      let row=0;
+      const cell=(col,value,style,numeric=false)=>{
+        const addr=tmColumn(col)+row;
+        return numeric?`<c r="${addr}" s="${style}" t="n"><v>${Number(value)}</v></c>`:`<c r="${addr}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${tmXML(value)}</t></is></c>`;
+      };
+      const push=(height,fn)=>{row++;rows.push(`<row r="${row}" ht="${height}" customHeight="1">${fn()}</row>`);};
+      const merged=(value,style,height)=>{
+        push(height,()=>cell(1,value,style)+Array.from({length:teachers.length+1},(_,i)=>cell(i+2,'',style)).join(''));
+        merges.push(`A${row}:${last}${row}`);
+      };
+      merged((state.school.printTitle||'JADWAL PELAJARAN')+' — MASTER GURU',5,23);
+      merged([state.school.name,state.school.academicYear].filter(Boolean).join(' | '),6,20);
+      for(const day of days){
+        merged(day.name.toUpperCase(),5,20);
+        push(20,()=>cell(1,'JP',1)+cell(2,'Waktu',1)+teachers.map((t,i)=>cell(i+3,t.code||t.name||'—',1)).join(''));
+        for(const r of day.rows){
+          if(r.type==='break'){merged(r.label,3,19);continue;}
+          // Extra height prevents clipping when multiple entries or long labels exist.
+          const lineCount=Math.max(2,...r.cells.map(a=>a.length*2));
+          const rowHeight=r.type==='locked'?36:Math.max(32,lineCount*14+6);
+          push(rowHeight,()=>cell(1,r.jp,2,true)+cell(2,r.time,2)+r.cells.map((a,i)=>cell(i+3,r.type==='locked'?r.locked:a.map(e=>e.subject+'\n'+e.className).join('\n'),r.type==='locked'?4:a.length>1?7:0)).join(''));
+        }
+        if(day!==days[days.length-1])push(9,()=> '');
+      }
+      return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:${last}${row}"/><sheetViews><sheetView showGridLines="0" workbookViewId="0"><pane xSplit="2" ySplit="4" topLeftCell="C5" activePane="bottomRight" state="frozen"/><selection pane="bottomRight" activeCell="C5" sqref="C5"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="16"/><cols><col min="1" max="1" width="5" customWidth="1"/><col min="2" max="2" width="17" customWidth="1"/><col min="3" max="${teachers.length+2}" width="12" customWidth="1"/></cols><sheetData>${rows.join('')}</sheetData><mergeCells count="${merges.length}">${merges.map(x=>`<mergeCell ref="${x}"/>`).join('')}</mergeCells><printOptions horizontalCentered="1"/><pageMargins left="0.2" right="0.2" top="0.3" bottom="0.3" header="0.1" footer="0.1"/><pageSetup paperSize="8" orientation="landscape" fitToWidth="1" fitToHeight="${days.length===1?1:0}"/></worksheet>`;
+    }
+
+    function tmXlsxStyles(){
+      const fonts=[['182232',10,false],['FFFFFF',10,true],['65470D',10,true],['182232',13,true],['465264',10,false],['991B1B',10,true]];
+      const fills=['253347','F7F9FC','FFF0C7','F4F5F7','FEE2E2'];
+      const xfs=[[0,0,1],[1,2,1],[0,3,1],[2,4,1],[4,5,1],[3,0,0],[4,0,0],[5,6,1]];
+      return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="${fonts.length}">${fonts.map(([c,s,b])=>`<font>${b?'<b/>':''}<sz val="${s}"/><color rgb="FF${c}"/><name val="Arial"/><family val="2"/></font>`).join('')}</fonts><fills count="${fills.length+2}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${fills.map(c=>`<fill><patternFill patternType="solid"><fgColor rgb="FF${c}"/><bgColor indexed="64"/></patternFill></fill>`).join('')}</fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${['left','right','top','bottom'].map(s=>`<${s} style="thin"><color rgb="FFBFC6D0"/></${s}>`).join('')}<diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.map(([f,fill,border])=>`<xf numFmtId="0" fontId="${f}" fillId="${fill}" borderId="${border}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>`).join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+    }
+
+    function tmZipStore(files){
+      const encoder=new TextEncoder(),chunks=[],central=[],table=new Uint32Array(256);
+      for(let i=0;i<256;i++){let c=i;for(let j=0;j<8;j++)c=c&1?0xEDB88320^(c>>>1):c>>>1;table[i]=c>>>0;}
+      const crc32=bytes=>{let c=0xFFFFFFFF;for(const b of bytes)c=table[(c^b)&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0;};
+      const header=len=>{const a=new Uint8Array(len),v=new DataView(a.buffer);return {a,u16:(p,n)=>v.setUint16(p,n,true),u32:(p,n)=>v.setUint32(p,n,true)};};
+      let offset=0,centralLength=0;
+      for(const [path,value] of Object.entries(files)){
+        const name=encoder.encode(path),data=encoder.encode(value),crc=crc32(data);
+        const l=header(30);l.u32(0,0x04034b50);l.u16(4,20);l.u16(6,0x0800);l.u16(12,33);l.u32(14,crc);l.u32(18,data.length);l.u32(22,data.length);l.u16(26,name.length);
+        chunks.push(l.a,name,data);
+        const c=header(46);c.u32(0,0x02014b50);c.u16(4,20);c.u16(6,20);c.u16(8,0x0800);c.u16(14,33);c.u32(16,crc);c.u32(20,data.length);c.u32(24,data.length);c.u16(28,name.length);c.u32(42,offset);
+        central.push(c.a,name);offset+=30+name.length+data.length;centralLength+=46+name.length;
+      }
+      const e=header(22);e.u32(0,0x06054b50);e.u16(8,Object.keys(files).length);e.u16(10,Object.keys(files).length);e.u32(12,centralLength);e.u32(16,offset);
+      return new Blob([...chunks,...central,e.a],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+    }
+
+    function buildTeacherMasterXlsx(model=getTeacherMasterModel()){
+      const sheets=model.days.length>1?[{name:'Semua Hari',days:model.days},...model.days.map(d=>({name:d.name,days:[d]}))]:model.days.map(d=>({name:d.name,days:[d]}));
+      const main='http://schemas.openxmlformats.org/spreadsheetml/2006/main',rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships',pkg='http://schemas.openxmlformats.org/package/2006/relationships';
+      const files={
+        '[Content_Types].xml':`<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_,i)=>`<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`,
+        '_rels/.rels':`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="${pkg}"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+        'xl/workbook.xml':`<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="${main}" xmlns:r="${rel}"><bookViews><workbookView activeTab="0"/></bookViews><sheets>${sheets.map((s,i)=>`<sheet name="${tmXML(s.name)}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join('')}</sheets><calcPr calcMode="auto" fullCalcOnLoad="1"/></workbook>`,
+        'xl/_rels/workbook.xml.rels':`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="${pkg}">${sheets.map((_,i)=>`<Relationship Id="rId${i+1}" Type="${rel}/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length+1}" Type="${rel}/styles" Target="styles.xml"/></Relationships>`,
+        'xl/styles.xml':tmXlsxStyles()
+      };
+      sheets.forEach((s,i)=>{files['xl/worksheets/sheet'+(i+1)+'.xml']=tmMakeSheet(s.days,model.teachers);});
+      return tmZipStore(files);
+    }
+
+    function exportTeacherMasterXlsx(){
+      if(!state.schedule){showToast('Buat jadwal terlebih dahulu.','warning');return;}
+      const model=getTeacherMasterModel();
+      if(!model.days.length||!model.teachers.length){showToast('Data guru atau hari aktif belum tersedia.','warning');return;}
+      try{
+        const blob=buildTeacherMasterXlsx(model),url=URL.createObjectURL(blob);
+        const a=document.createElement('a');a.href=url;
+        a.download='Master_Guru_'+(selectedTeacherMasterDay==='ALL'?'Semua_Hari':selectedTeacherMasterDay)+'.xlsx';
+        document.body.appendChild(a);a.click();a.remove();
+        setTimeout(()=>URL.revokeObjectURL(url),30000);
+        showToast('Unduhan Excel Master Guru disiapkan.','success');
+      }catch(err){console.error(err);showToast('Gagal menyiapkan Excel: '+err.message,'error');}
+    }
+
+    // PDF vektor A3 lanskap, langsung diunduh tanpa server/CDN. Format sama dengan matriks.
+    // Font standar PDF WinAnsi mencakup bahasa Indonesia dan tanda baca umum.
+    function buildTeacherMasterPDF(model=getTeacherMasterModel()){
+      const W=1190.55,H=841.89,M=24,objects=[''];
+      const add=s=>{objects.push(s);return objects.length-1;};
+      const catalog=add(''),pagesObj=add('');
+      const regular=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+      const bold=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+      const ids=[];
+      const cp1252=new Map([...('€\u0000‚ƒ„…†‡ˆ‰Š‹Œ\u0000Ž\u0000\u0000‘’“”•–—˜™š›œ\u0000žŸ')].map((c,i)=>[c,i+128]));
+      const bytes=s=>Array.from(String(s??''),ch=>{
+        const n=ch.codePointAt(0);
+        return n>=32&&n<=126||n>=160&&n<=255?n:cp1252.get(ch)||63;
+      });
+      const literal=s=>'('+bytes(s).map(n=>n===40||n===41||n===92?'\\'+String.fromCharCode(n):n<32||n>126?'\\'+n.toString(8).padStart(3,'0'):String.fromCharCode(n)).join('')+')';
+      // Conservative text-width estimation, so long codes wrap instead of overlapping.
+      function units(s,isBold=false){return Array.from(String(s)).reduce((total,c)=>total+(/[ilI1.,:;!|]/.test(c)?0.31:/[MW@%]/.test(c)?0.91:c===' '?0.30:/[A-Z0-9]/.test(c)?0.69:0.57),0)*(isBold?1.025:1);}
+      function wrap(value,maxWidth,size,isBold=false){
+        const result=[];
+        for(const raw of String(value??'').split('\n')){
+          if(raw===''){result.push('');continue;}
+          let line='';
+          for(const word of raw.trim().split(/\s+/)){
+            const next=line?line+' '+word:word;
+            if(units(next,isBold)*size<=maxWidth){line=next;continue;}
+            if(line){result.push(line);line='';}
+            for(const c of word){
+              if(line&&units(line+c,isBold)*size>maxWidth){result.push(line);line='';}
+              line+=c;
+            }
+          }
+          if(line)result.push(line);
+        }
+        return result.length?result:[''];
+      }
+      const fmt=n=>Number(n.toFixed(3)).toString();
+      const colors={ink:'0.094 0.133 0.196',header:'0.145 0.200 0.278',white:'1 1 1',light:'0.969 0.976 0.988',grid:'0.70 0.74 0.79',amber:'1 0.941 0.78',amberInk:'0.40 0.28 0.052',lock:'0.955 0.96 0.97',red:'0.99 0.88 0.88',redInk:'0.60 0.10 0.10'};
+      for(const d of model.days) for(let start=0;start<model.teachers.length;start+=24){
+        const teachers=model.teachers.slice(start,start+24),ops=[];
+        const first=26,time=76,tableW=W-M*2,cw=(tableW-first-time)/teachers.length;
+        function rect(x,y,w,h,fill=colors.white,stroke=true){
+          ops.push(fill+' rg '+colors.grid+' RG 0.45 w '+[x,H-y-h,w,h].map(fmt).join(' ')+' re '+(stroke?'B':'f'));
+        }
+        function cellText(value,x,y,w,h,size=8.5,isBold=false,color=colors.ink){
+          if(value==='')return;
+          let lines=wrap(value,w-5,size,isBold),leading=size*1.24;
+          while(lines.length*leading>h-4&&size>5){size-=0.4;lines=wrap(value,w-5,size,isBold);leading=size*1.24;}
+          const firstBaseline=y+(h-lines.length*leading)/2+size;
+          for(let i=0;i<lines.length;i++){
+            const l=lines[i],tw=Math.min(w-4,units(l,isBold)*size);
+            const tx=x+(w-tw)/2;
+            ops.push('BT /'+(isBold?'F2':'F1')+' '+fmt(size)+' Tf '+color+' rg 1 0 0 1 '+fmt(tx)+' '+fmt(H-firstBaseline-i*leading)+' Tm '+literal(l)+' Tj ET');
+          }
+        }
+        cellText((state.school.printTitle||'JADWAL PELAJARAN')+' — MASTER GURU',M,18,tableW,24,15,true);
+        cellText([state.school.name,state.school.academicYear].filter(Boolean).join(' | '),M,43,tableW,19,10.5,false);
+        const dayLabel=d.name.toUpperCase()+(model.teachers.length>24?' — GURU '+(start+1)+'–'+(start+teachers.length):'');
+        cellText(dayLabel,M,65,tableW,20,13,true);
+        if(d.warnings.length)cellText(d.warnings.join(' • '),M,85,tableW,18,8,false,colors.redInk);
+        let y=d.warnings.length?106:92;
+        const heads=[['JP',first],['Waktu',time],...teachers.map(t=>[t.code||t.name||'—',cw])];
+        let x=M;
+        for(const [txt,width] of heads){rect(x,y,width,25,colors.header);cellText(txt,x,y,width,25,9.1,true,colors.white);x+=width;}
+        y+=25;
+        const n=d.rows.filter(r=>r.type!=='break').length,breaks=d.rows.length-n,brh=22;
+        const rh=Math.min(52,(H-M-32-y-breaks*brh)/Math.max(1,n));
+        for(const r of d.rows){
+          if(r.type==='break'){
+            rect(M,y,tableW,brh,colors.amber);
+            cellText(r.label,M,y,tableW,brh,9.4,true,colors.amberInk);y+=brh;continue;
+          }
+          x=M;
+          rect(x,y,first,rh,colors.light);cellText(String(r.jp),x,y,first,rh,8.5,true);x+=first;
+          rect(x,y,time,rh,colors.light);cellText(r.time,x,y,time,rh,8.1,false);x+=time;
+          for(const entries of r.cells.slice(start,start+teachers.length)){
+            const conflict=entries.length>1,locked=r.type==='locked';
+            rect(x,y,cw,rh,locked?colors.lock:conflict?colors.red:colors.white);
+            cellText(locked?r.locked:entries.map(e=>e.subject+'\n'+e.className).join('\n'),x,y,cw,rh,8.1,false,conflict?colors.redInk:colors.ink);x+=cw;
+          }
+          y+=rh;
+        }
+        const stream=ops.join('\n')+'\n',contents=add('<< /Length '+stream.length+' >>\nstream\n'+stream+'endstream');
+        const page=add('<< /Type /Page /Parent '+pagesObj+' 0 R /MediaBox [0 0 '+W+' '+H+'] /Resources << /Font << /F1 '+regular+' 0 R /F2 '+bold+' 0 R >> >> /Contents '+contents+' 0 R >>');
+        ids.push(page);
+      }
+      objects[catalog]='<< /Type /Catalog /Pages '+pagesObj+' 0 R >>';
+      objects[pagesObj]='<< /Type /Pages /Count '+ids.length+' /Kids ['+ids.map(i=>i+' 0 R').join(' ')+'] >>';
+      let pdf='%PDF-1.4\n',offsets=[0];
+      for(let i=1;i<objects.length;i++){offsets[i]=pdf.length;pdf+=i+' 0 obj\n'+objects[i]+'\nendobj\n';}
+      const xref=pdf.length;
+      pdf+='xref\n0 '+objects.length+'\n0000000000 65535 f \n'+offsets.slice(1).map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size '+objects.length+' /Root '+catalog+' 0 R >>\nstartxref\n'+xref+'\n%%EOF\n';
+      return new Blob([pdf],{type:'application/pdf'});
+    }
+    function exportTeacherMasterPDF(){
+      if(!state.schedule){showToast('Buat jadwal terlebih dahulu.','warning');return;}
+      const model=getTeacherMasterModel();
+      if(!model.days.length||!model.teachers.length){showToast('Data guru atau hari aktif belum tersedia.','warning');return;}
+      try{
+        const blob=buildTeacherMasterPDF(model),url=URL.createObjectURL(blob),a=document.createElement('a');
+        a.href=url;a.download='Master_Guru_'+(selectedTeacherMasterDay==='ALL'?'Semua_Hari':selectedTeacherMasterDay)+'.pdf';
+        document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+        showToast('Unduhan PDF Master Guru disiapkan.','success');
+      }catch(err){console.error(err);showToast('Gagal menyiapkan PDF: '+err.message,'error');}
     }
 
     // =========================================================================
