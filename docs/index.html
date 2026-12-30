@@ -237,8 +237,8 @@
         <button data-tab="tab4" onclick="switchTab('tab4')" class="nav-tab whitespace-nowrap px-3.5 sm:px-5 py-3 text-xs sm:text-sm font-semibold border-b-2 transition flex items-center gap-2 cursor-pointer">
           <i data-lucide="table-2" class="w-4 h-4"></i> <span id="navScheduleLabel">Jadwal Pelajaran</span>
         </button>
-        <button data-tab="tab5" onclick="switchTab('tab5')" class="nav-tab whitespace-nowrap px-3.5 sm:px-5 py-3 text-xs sm:text-sm font-semibold border-b-2 transition flex items-center gap-2 cursor-pointer">
-          <i data-lucide="scale" class="w-4 h-4"></i> <span id="navFairnessLabel">Beban Guru</span>
+        <button data-tab="tab5" data-admin-only hidden onclick="switchTab('tab5')" class="nav-tab whitespace-nowrap px-3.5 sm:px-5 py-3 text-xs sm:text-sm font-semibold border-b-2 transition flex items-center gap-2 cursor-pointer">
+          <i data-lucide="scale" class="w-4 h-4"></i> <span id="navFairnessLabel">5. Keadilan Guru</span>
         </button>
       </div>
     </div>
@@ -267,7 +267,7 @@
     <section id="tab4" class="tab-panel hidden space-y-5"></section>
 
     <!-- TAB 5: KEADILAN GURU -->
-    <section id="tab5" class="tab-panel hidden space-y-6"></section>
+    <section id="tab5" data-admin-only hidden class="tab-panel hidden space-y-6"></section>
   </main>
 
   <!-- FOOTER -->
@@ -328,6 +328,6 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="./config.js"></script>
   <script src="./supabase-client.js"></script>
-  <script src="./app.js"></script>
+  <script src="./app.js?v=2.9"></script>
 </body>
 </html>
