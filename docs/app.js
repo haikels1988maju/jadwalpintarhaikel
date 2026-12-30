@@ -1,4 +1,4 @@
-// JadwalPintarHaikel — Update 2.1: Request Hari dan JP Guru (Admin)
+// JadwalPintarHaikel — Update 2.3: Aturan Khusus SU DD HK (Admin)
     // =========================================================================
     // KONSTANTA & HELPER DASAR
     // =========================================================================
@@ -67,30 +67,251 @@
       return state.lockedSlots.find(s => s.day === dayName && Number(s.jp) === Number(jp)) || null;
     }
 
-       function getBreakAfterJP(jp, dayName = null) {
-      return state.breaks.filter(b => {
-        if (Number(b.afterJP) !== Number(jp)) return false;
-        if (!dayName || !b.days || b.days === 'ALL') return true;
-        if (b.days === 'NON_JUMAT') return dayName !== 'Jumat';
-        return b.days === dayName;
-      });
+    function getDayTimeline(dayName){
+      const cfg=getDayConfig(dayName), dur=Math.max(20,Math.min(60,Number(state.school.jpDuration)||40));
+      const start=parseMinutes(state.school.startTime), slots={}, byJP={}, errors=[], warnings=[];
+      let cursor=start;
+      let list=state.breaks.filter(b=>!b.days||b.days==='ALL'||b.days===dayName||(b.days==='NON_JUMAT'&&dayName!=='Jumat')).map(b=>({...b,afterJP:Number(b.afterJP),duration:Math.max(1,Number(b.duration)||15)})).sort((a,b)=>a.afterJP-b.afterJP);
+      if(specialOn()&&['Senin','Jumat'].includes(dayName)){
+        const rank=dayName==='Senin'?0:1,target=dayName==='Senin'?630:735,duration=dayName==='Senin'?15:45;
+        if(rank===1&&!list.length){errors.push('Jumat: atur istirahat pertama sebelum istirahat kedua.');}
+        else {
+          const prior=list.slice(0,rank),later=list.slice(rank+1),old=list[rank];
+          const priorDuration=prior.reduce((s,b)=>s+b.duration,0);
+          const afterJP=Math.min(Number(cfg.jp),Math.floor((target-start-priorDuration)/dur));
+          if(afterJP<1||prior.some(b=>b.afterJP>afterJP)||later.some(b=>b.afterJP<afterJP)){
+            errors.push(dayName+': jam istirahat khusus bertabrakan dengan pengaturan JP/istirahat lain. Sesuaikan jam mulai, durasi JP atau posisi istirahat lain.');
+          }else{
+            list=[...prior,{...old,id:old?.id||'special-'+dayName,label:old?.label||(rank?'ISTIRAHAT 2':'ISTIRAHAT 1'),afterJP,duration,fixedStart:target},...later];
+            if(afterJP===Number(cfg.jp))warnings.push(dayName+': istirahat khusus terletak setelah JP terakhir. Periksa apakah jumlah JP hari ini sesuai.');
+          }
+        }
+      }
+      for(let jp=1;jp<=Number(cfg.jp);jp++){
+        const s=formatMinutes(cursor);cursor+=dur;slots[jp]={start:s,end:formatMinutes(cursor),label:s+'–'+formatMinutes(cursor)};
+        const rows=[];
+        for(const b of list.filter(b=>b.afterJP===jp)){
+          if(b.fixedStart!==undefined){
+            if(cursor>b.fixedStart)errors.push(dayName+': istirahat khusus tidak dapat dimulai tepat '+formatMinutes(b.fixedStart)+'.');
+            if(cursor<b.fixedStart){
+              const idle=b.fixedStart-cursor;
+              rows.push({label:'JEDA TRANSISI',duration:idle,start:formatMinutes(cursor),end:formatMinutes(b.fixedStart),afterJP:jp});
+              warnings.push(dayName+': jeda transisi '+idle+' menit sebelum istirahat khusus agar durasi JP tetap.');
+              cursor=b.fixedStart;
+            }
+          }
+          const bs=formatMinutes(cursor);cursor+=b.duration;rows.push({...b,start:bs,end:formatMinutes(cursor)});
+        }
+        byJP[jp]=rows;
+      }
+      return {slots,byJP,errors,warnings};
+    }
+    function getBreakAfterJP(jp,dayName=null){
+      if(dayName)return getDayTimeline(dayName).byJP[jp]||[];
+      const days=getActiveDays(),group=new Map();
+      for(const d of days)for(const b of getDayTimeline(d.name).byJP[jp]||[]){
+        const k=JSON.stringify([b.label,b.start,b.end,b.duration]);if(!group.has(k))group.set(k,{...b,dayNames:[]});group.get(k).dayNames.push(d.name);
+      }
+      return [...group.values()].map(b=>({...b,label:(b.dayNames.length===days.length?'':b.dayNames.join(', ')+': ')+b.label+' '+b.start+'–'+b.end}));
+    }
+    function getTimeSlotsForDay(dayName){return getDayTimeline(dayName).slots;}
+    function weeklyTimeLabel(jp,days){
+      const group=new Map();
+      for(const d of days){const label=getTimeSlotsForDay(d.name)[jp]?.label;if(!label)continue;if(!group.has(label))group.set(label,[]);group.get(label).push(d.name);}
+      const times=group.size<=1?escapeHtml([...group.keys()][0]||''):[...group.entries()].map(([time,names])=>'<div>'+escapeHtml(names.map(n=>n.slice(0,3)).join('/')+' '+time)+'</div>').join('');
+      // In the weekly grid, a break on one day must not visually split a lesson on another.
+      // Show day-specific breaks in the time column instead; daily master keeps full break rows.
+      const notes=specialOn()?getBreakAfterJP(jp).map(b=>'<div style="white-space:normal;color:#92400e;font-size:9px;margin-top:2px;">'+escapeHtml(b.label)+'</div>').join(''):'';
+      return times+notes;
     }
 
-
-    function getTimeSlotsForDay(dayName) {
-      const cfg = getDayConfig(dayName);
-      let cursor = parseMinutes(state.school.startTime);
-      const dur = Math.max(20, Math.min(60, Number(state.school.jpDuration) || 40));
-      const slots = {};
-      for (let jp = 1; jp <= cfg.jp; jp++) {
-        const start = formatMinutes(cursor);
-        cursor += dur;
-        const end = formatMinutes(cursor);
-        slots[jp] = { start, end, label: `${start}–${end}` };
-        const brks = getBreakAfterJP(jp, dayName);
-        brks.forEach(b => { cursor += Math.max(1, Number(b.duration) || 15); });
+    // Paket aturan sekolah (opt-in admin; tidak mengubah data ampuan).
+    const SPECIAL_OFF = {MR:['Jumat'],RF:['Senin'],SG:['Jumat'],RN:['Rabu'],MD:['Selasa']};
+    const EXTRA_OFF={SU:['Senin','Rabu','Kamis','Sabtu'],DD:['Rabu','Jumat','Sabtu'],HK:['Jumat']};
+    const EXTRA_CLASS={SU:'XITSM',DDXI:'XITSM',DDXII:'XIITSM',HK:'XIITKJ'};
+    const EXTRA_DD_JP={Senin:4,Selasa:10,Kamis:4};
+    function extraOn(){return specialOn()&&state.schoolPolicy?.additionalRules===true;}
+    function fairnessMinDays(t){const n=Number(state.rules.minTeacherDays)||4,code=normalizedCode(t?.code);return extraOn()&&code==='SU'?Math.min(n,2):extraOn()&&code==='DD'?Math.min(n,3):n;}
+    function classCode(id){return normalizedCode(state.classes.find(c=>c.id===id)?.name);}
+    function specialClassAllowed(tid,cid,day){
+      if(!extraOn()||normalizedCode(state.teachers.find(t=>t.id===tid)?.code)!=='DD')return true;
+      return day==='Senin'?classCode(cid)===EXTRA_CLASS.DDXI:['Selasa','Kamis'].includes(day)&&classCode(cid)===EXTRA_CLASS.DDXII;
+    }
+    function sessionDayLimit(tid,cid,day){
+      if(!state.rules.noSameTeacherSameClassSameDay)return Infinity;
+      if(!extraOn())return 1;
+      const code=normalizedCode(state.teachers.find(t=>t.id===tid)?.code),cls=classCode(cid);
+      return (code==='SU'&&cls===EXTRA_CLASS.SU&&['Selasa','Jumat'].includes(day))||(code==='DD'&&cls===EXTRA_CLASS.DDXII&&day==='Selasa')?2:1;
+    }
+    const SPECIAL_DUTY = {Senin:['AM','NV'],Selasa:['RN','MT'],Rabu:['MD','MA'],Kamis:['RY','RF'],Jumat:['DT','EM']};
+    function specialOn(){return state.schoolPolicy?.enabled===true;}
+    function normalizedCode(s){return String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');}
+    function isIPAS(s){return !!s && (normalizedCode(s.code)==='IPAS'||/^(IPAS|ILMU PENGETAHUAN ALAM DAN SOSIAL)(\b|$)/i.test(String(s.name||'').trim()));}
+    function isPKN(s){return !!s && (['PKN','PPKN','PENDIDIKANPANCASILA'].includes(normalizedCode(s.code))||/^(PKN|PPKN|PENDIDIKAN PANCASILA|PENDIDIKAN KEWARGANEGARAAN)(\b|$)/i.test(String(s.name||'').trim()));}
+    function isXII(c){return /^(XII|12)(?:$|[^A-Z0-9])/i.test(String(c?.grade||'').trim())||/^(XII|12)(?:$|[^A-Z0-9])/i.test(String(c?.name||'').trim());}
+    function getSpecialSpec(){
+      const errors=[];
+      if(!specialOn())return {enabled:false,errors};
+      const map={};
+      for(const code of new Set([...Object.keys(SPECIAL_OFF),...Object.values(SPECIAL_DUTY).flat(),...(extraOn()?Object.keys(EXTRA_OFF):[])])){
+        const matches=state.teachers.filter(t=>normalizedCode(t.code)===code);
+        if(matches.length!==1)errors.push('Kode guru '+code+(matches.length?' ganda.':' belum ditemukan.'));
+        else map[code]=matches[0].id;
       }
-      return slots;
+      const ipas=state.subjects.filter(isIPAS).map(s=>s.id),pkn=state.subjects.filter(isPKN).map(s=>s.id);
+      const xii=state.classes.filter(isXII).map(c=>c.id);
+      if(!ipas.length)errors.push('Mapel IPAS belum ditemukan (kode/nama IPAS).');
+      if(!pkn.length)errors.push('Mapel PKN/PPKn/Pendidikan Pancasila belum ditemukan.');
+      if(!xii.length)errors.push('Kelas XII belum ditemukan.');
+      const off={};
+      for(const [code,days] of Object.entries(SPECIAL_OFF))if(map[code])off[map[code]]=days.slice();
+      if(extraOn())for(const [code,days] of Object.entries(EXTRA_OFF))if(map[code])off[map[code]]=days.slice();
+      if(map.MR&&state.schoolPolicy.mrOnlyThursday)off[map.MR]=DAYS_LIST.filter(d=>d!=='Kamis');
+      const duty={};
+      for(const [day,codes] of Object.entries(SPECIAL_DUTY))if(getDayConfig(day).active)duty[day]=codes.map(c=>map[c]).filter(Boolean);
+      let extra=null;
+      if(extraOn()){
+        const find=(key)=>{const matches=state.classes.filter(c=>normalizedCode(c.name)===key);if(matches.length!==1)errors.push('Kelas '+key+' tidak ditemukan atau ganda untuk aturan tambahan.');return matches[0]?.id;};
+        const xi=find(EXTRA_CLASS.DDXI),xiiTsm=find(EXTRA_CLASS.DDXII),xiiTkj=find(EXTRA_CLASS.HK);
+        extra={su:map.SU,dd:map.DD,hk:map.HK,xi,xiiTsm,xiiTkj,ddJP:{...EXTRA_DD_JP}};
+      }
+      return {enabled:true,errors,map,ipas,pkn,xii,mr:map.MR,off,duty,extra};
+    }
+    function specialTeacherOff(t,day){
+      if(!specialOn())return false;
+      const code=normalizedCode(t?.code);
+      return (SPECIAL_OFF[code]||[]).includes(day)||(extraOn()&&(EXTRA_OFF[code]||[]).includes(day))||(code==='MR'&&state.schoolPolicy.mrOnlyThursday&&day!=='Kamis');
+    }
+    function specialTeacherBlocked(t,day,jp){return specialTeacherOff(t,day)||(specialOn()&&normalizedCode(t?.code)==='MR'&&day==='Kamis'&&jp>4);}
+    function effectiveTeachers(){
+      return state.teachers.map(t=>{
+        const requests=teacherRequests(t), unavailableDays=[...new Set([...(t.unavailableDays||[]),...DAYS_LIST.filter(d=>specialTeacherOff(t,d))])];
+        if(specialOn()&&normalizedCode(t.code)==='MR'){
+          for(let jp=1;jp<=4;jp++)if(!requests.some(r=>r.day==='Kamis'&&r.jp===jp&&r.type==='required'))requests.push({day:'Kamis',jp,type:'required'});
+          for(let jp=5;jp<=getDayConfig('Kamis').jp;jp++)if(!requests.some(r=>r.day==='Kamis'&&r.jp===jp&&r.type==='blocked'))requests.push({day:'Kamis',jp,type:'blocked'});
+        }
+        return {...t,unavailableDays,slotRequests:requests};
+      });
+    }
+    function assignmentParts(a,sub){
+      const jp=Number(a.totalJP)||0;
+      if(specialOn()&&isPKN(sub)&&jp>0&&Number.isInteger(jp)&&jp%2===0)return Array(jp/2).fill(2);
+      return parsePatternString(a.pattern,a.totalJP,state.rules.noSplitOneJP&&sub?.antiSplit);
+    }
+    function auditSpecial(schedule){
+      const spec=getSpecialSpec(), errors=[], notes=[];
+      if(!spec.enabled||!schedule)return {errors,notes};
+      const attendance=new Map(), groups=new Map(), dailySessions=new Map();
+      const key=(t,d)=>JSON.stringify([t,d]);
+      for(const cls of state.classes)for(const d of getActiveDays())for(const [raw,e] of Object.entries(schedule[cls.id]?.[d.name]||{})){
+        if(!e)continue;const jp=Number(raw), tid=e.teacherId, code=state.teachers.find(t=>t.id===tid)?.code||tid;
+        const k=key(tid,d.name);if(!attendance.has(k))attendance.set(k,new Set());attendance.get(k).add(jp);
+        if((spec.off[tid]||[]).includes(d.name))errors.push(code+' tidak boleh mengajar '+d.name+' JP '+jp);
+        if(tid===spec.mr&&d.name==='Kamis'&&(jp>4||!spec.xii.includes(cls.id)))errors.push('MR Kamis hanya kelas XII JP 1–4: '+cls.name+' JP '+jp);
+        if(spec.extra&&!specialClassAllowed(tid,cls.id,d.name))errors.push('DD '+d.name+': kelas '+cls.name+' tidak diizinkan.');
+        if(spec.extra&&[spec.extra.su,spec.extra.dd,spec.extra.hk].includes(tid)){
+          const k=JSON.stringify([tid,cls.id,d.name]);if(!dailySessions.has(k))dailySessions.set(k,new Set());dailySessions.get(k).add(e.sessionId);
+        }
+        if(spec.ipas.includes(e.subjectId)&&(jp<3||jp>d.jp-2))errors.push('IPAS '+cls.name+' '+d.name+' JP '+jp+' di luar rentang.');
+        if(spec.pkn.includes(e.subjectId)){
+          const g=JSON.stringify([cls.id,e.assignmentId,e.sessionId]);
+          if(!groups.has(g))groups.set(g,[]);
+          groups.get(g).push({day:d.name,jp,cls:cls.name});
+        }
+      }
+      if(spec.extra){
+        if(spec.extra.dd)for(const [day,n] of Object.entries(spec.extra.ddJP)){
+          const count=(attendance.get(key(spec.extra.dd,day))||new Set()).size;if(count!==n)errors.push('DD '+day+': '+count+' JP (wajib '+n+' JP).');
+        }
+        for(const [k,ids] of dailySessions){const [tid,cid,day]=JSON.parse(k);const limit=sessionDayLimit(tid,cid,day);if(ids.size>limit)errors.push('Sesi '+(state.teachers.find(t=>t.id===tid)?.code||tid)+' '+(state.classes.find(c=>c.id===cid)?.name||cid)+' '+day+': maksimal '+limit+' sesi.');}
+      }
+      if(spec.mr){const a=attendance.get(key(spec.mr,'Kamis'))||new Set();for(let jp=1;jp<=4;jp++)if(!a.has(jp))errors.push('MR belum mengajar Kamis JP '+jp);}
+      for(const list of groups.values()){
+        list.sort((a,b)=>a.jp-b.jp);const [a,b]=list;
+        if(list.length!==2||a.day!==b.day||b.jp!==a.jp+1||getBreakAfterJP(a.jp,a.day).length)errors.push('PKN '+a.cls+' '+a.day+' JP '+a.jp+': harus satu blok 2 JP tanpa jeda.');
+      }
+      for(const [day,pair] of Object.entries(spec.duty)){
+        for(const tid of pair){
+          const a=attendance.get(key(tid,day))||new Set(),code=state.teachers.find(t=>t.id===tid)?.code;
+          if(a.size<2||a.size>4)errors.push('Piket '+code+' '+day+': '+a.size+' JP (wajib 2–4).');
+        }
+        if(pair.length===2){
+          const a=attendance.get(key(pair[0],day))||new Set(),b=attendance.get(key(pair[1],day))||new Set();
+          const both=[...a].filter(jp=>b.has(jp));if(both.length)notes.push('Piket '+day+' bersamaan pada JP '+both.join(', ')+'.');
+        }
+      }
+      for(const [k,arr] of attendance){
+        const [tid,day]=JSON.parse(k),max=getDayConfig(day).jp;
+        const available=Array.from({length:max},(_,i)=>i+1).filter(jp=>!isSlotLocked(day,jp));
+        if(available.length>4&&arr.size===4&&[...available.slice(0,2),...available.slice(-2)].every(jp=>arr.has(jp)))errors.push('Jeda ekstrem '+(state.teachers.find(t=>t.id===tid)?.code||tid)+' '+day+': hanya JP awal dan akhir.');
+      }
+      return {errors,notes};
+    }
+    function specialPreflight(){
+      const spec=getSpecialSpec(), errors=[...spec.errors],warnings=[];
+      if(!spec.enabled)return {errors,warnings};
+      for(const day of ['Senin','Jumat'])if(getDayConfig(day).active){
+        const plan=getDayTimeline(day);errors.push(...plan.errors);warnings.push(...plan.warnings);
+      }
+      if(!getDayConfig('Kamis').active||getDayConfig('Kamis').jp<4)errors.push('Kamis wajib aktif dengan minimal 4 JP untuk MR.');
+      const mr=state.teachers.find(t=>t.id===spec.mr);
+      if(mr){
+        if(state.assignments.filter(a=>a.teacherId===mr.id&&spec.xii.includes(a.classId)).reduce((s,a)=>s+Number(a.totalJP||0),0)<4)errors.push('MR memiliki kurang dari 4 JP ampuan kelas XII.');
+        for(let jp=1;jp<=4;jp++)if(!isRequestSlotActive('Kamis',jp)||teacherRequestAt(mr,'Kamis',jp)==='blocked'||(mr.unavailableDays||[]).includes('Kamis'))errors.push('MR Kamis JP '+jp+' tidak tersedia karena pengaturan lama.');
+      }
+      if(spec.extra?.dd){
+        const a=state.assignments.filter(a=>a.teacherId===spec.extra.dd);
+        const total=cid=>a.filter(a=>a.classId===cid).reduce((sum,a)=>sum+Number(a.totalJP||0),0);
+        if(total(spec.extra.xi)!==4||total(spec.extra.xiiTsm)!==14||a.some(a=>a.classId!==spec.extra.xi&&a.classId!==spec.extra.xiiTsm))errors.push('DD: aturan 4/10/4 JP membutuhkan ampuan XI TSM 4 JP dan XII TSM 14 JP.');
+        for(const [day,n] of Object.entries(spec.extra.ddJP)){
+          const d=getDayConfig(day), t=state.teachers.find(t=>t.id===spec.extra.dd), cap=d.active?Array.from({length:d.jp},(_,i)=>i+1).filter(jp=>teacherCanTeachSlot(t,day,jp)).length:0;
+          if(cap<n)errors.push('DD '+day+': hanya '+cap+' JP tersedia, perlu '+n+' JP.');
+        }
+      }
+      for(const t of state.teachers)for(const r of teacherRequests(t))if(r.type==='required'&&specialTeacherBlocked(t,r.day,r.jp))errors.push(t.code+' request wajib '+r.day+' JP '+r.jp+' berlawanan dengan aturan khusus.');
+      for(const a of state.assignments)if(spec.pkn.includes(a.subjectId)&&Number(a.totalJP)%2!==0)errors.push('PKN '+(state.classes.find(c=>c.id===a.classId)?.name||a.classId)+' memiliki total JP ganjil; tidak dapat dibagi menjadi blok 2 JP.');
+      for(const t of state.teachers){
+        const asg=state.assignments.filter(a=>a.teacherId===t.id),total=asg.reduce((sum,a)=>sum+Number(a.totalJP||0),0);
+        const allIPAS=asg.length>0&&asg.every(a=>spec.ipas.includes(a.subjectId));
+        const caps=getActiveDays().map(d=>{
+          const valid=Array.from({length:d.jp},(_,i)=>i+1).filter(jp=>teacherCanTeachSlot(t,d.name,jp)&&(!allIPAS||(jp>=3&&jp<=d.jp-2)));
+          return {day:d.name,cap:(spec.duty[d.name]||[]).includes(t.id)?Math.min(4,valid.length):valid.length};
+        });
+        const cap=caps.reduce((sum,d)=>sum+d.cap,0);
+        if(total>cap)errors.push(t.code+': beban '+total+' JP melebihi kapasitas aturan khusus '+cap+' JP. Cek hari tersedia dan batas piket.');
+        const parts=asg.flatMap(a=>assignmentParts(a,state.subjects.find(sub=>sub.id===a.subjectId)));
+        for(const d of caps)if((spec.duty[d.day]||[]).includes(t.id)){
+          if(total<2||d.cap<2)errors.push('Piket '+t.code+' '+d.day+': tidak mencapai minimal 2 JP, cek ampuan dan request.');
+          if(!parts.some(n=>n>=2&&n<=d.cap)&&parts.filter(n=>n===1).length<2)errors.push('Piket '+t.code+' '+d.day+': semua sesi terlalu panjang untuk batas 2–4 JP. Sesuaikan pola sesi tanpa mengurangi total JP.');
+        }
+        if(allIPAS)for(const dur of [...new Set(parts)].sort((a,b)=>b-a)){
+          const count=parts.filter(n=>n>=dur).length, fit=caps.reduce((sum,d)=>sum+Math.floor(d.cap/dur),0);
+          if(count>fit){errors.push(t.code+' (IPAS): '+count+' sesi minimal '+dur+' JP tidak muat dalam JP 3 sampai sebelum dua JP terakhir (maksimal '+fit+' sesi). Sesuaikan pola sesi atau hari tersedia.');break;}
+        }
+      }
+      return {errors:[...new Set(errors)],warnings};
+    }
+    function setSpecialPolicy(value,onlyThursday=false,additionalRules=state.schoolPolicy?.additionalRules===true){
+      if(!IS_ADMIN||workerRunning)return;
+      openConfirmModal(value?'Aktifkan aturan khusus sekolah':'Nonaktifkan aturan khusus sekolah',value?'Aturan berlaku pada generator berikutnya. Jadwal lama tidak dihapus. Cek validasi sebelum Generate.':'Kembali ke aturan biasa tanpa menghapus data atau request guru.',()=>{
+        if(!IS_ADMIN||workerRunning)return;
+        state.schoolPolicy={enabled:value,mrOnlyThursday:!!onlyThursday,additionalRules:!!additionalRules};saveState();renderTab3();window.lucide?.createIcons();
+      });
+    }
+    function renderSpecialPanel(){
+      if(!IS_ADMIN)return '';
+      const enabled=specialOn(),pf=specialPreflight(),audit=auditSpecial(state.schedule);
+      return `<div class="bg-white rounded-2xl border border-indigo-200 p-5 mb-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-bold text-indigo-900">Aturan Khusus Sekolah &amp; Guru Piket</h3><span class="text-xs font-bold ${enabled?'text-emerald-700':'text-slate-500'}">${enabled?'AKTIF':'NONAKTIF'}</span></div>
+        <p class="text-xs text-slate-600">Senin istirahat 10.30–10.45; Jumat istirahat kedua 12.15–13.00. IPAS JP 3 sampai sebelum 2 JP terakhir; PKN blok utuh 2 JP. MR Kamis JP 1–4 kelas XII, Jumat libur. RF Senin, SG Jumat, RN Rabu, MD Selasa libur. Guru piket mengajar 2–4 JP pada hari piket; jam bersamaan dan jeda panjang diminimalkan.</p>
+        <label class="flex items-center gap-2 text-xs font-semibold"><input id="mrOnlyThursdayPolicy" type="checkbox" ${state.schoolPolicy?.mrOnlyThursday?'checked':''} ${workerRunning?'disabled':''}> MR hanya boleh mengajar hari Kamis (selain Kamis libur)</label>
+        <label class="flex items-center gap-2 text-xs font-semibold"><input id="additionalSchoolPolicy" type="checkbox" ${state.schoolPolicy?.additionalRules?'checked':''} ${workerRunning?'disabled':''}> Aktifkan aturan tambahan SU (Selasa/Jumat), DD (Senin XI TSM 4 JP, Selasa XII TSM 10 JP, Kamis XII TSM 4 JP), HK (Jumat libur).</label>
+        <div class="flex flex-wrap gap-2"><button ${workerRunning?'disabled':''} onclick="setSpecialPolicy(true,document.getElementById('mrOnlyThursdayPolicy').checked,document.getElementById('additionalSchoolPolicy').checked)" class="bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg px-4 py-2 text-xs font-bold">${enabled?'Simpan pilihan aturan':'Aktifkan aturan khusus'}</button>${enabled?'<button onclick="setSpecialPolicy(false)" class="border rounded-lg px-4 py-2 text-xs font-bold">Nonaktifkan</button>':''}</div>
+        ${enabled?`<div class="text-xs text-slate-700"><strong>Guru piket:</strong> ${Object.entries(SPECIAL_DUTY).map(([day,p])=>day+' '+p.join('/')).join(' • ')}</div>
+        ${pf.errors.length?`<ul class="text-xs text-rose-700 list-disc pl-5">${pf.errors.map(e=>'<li>'+escapeHtml(e)+'</li>').join('')}</ul>`:''}
+        ${pf.warnings.length?`<ul class="text-xs text-amber-800 list-disc pl-5">${pf.warnings.map(e=>'<li>'+escapeHtml(e)+'</li>').join('')}</ul>`:''}
+        ${state.schedule?`<div class="text-xs ${audit.errors.length?'text-rose-700':'text-emerald-700'}">${audit.errors.length?'Jadwal saat ini: '+audit.errors.length+' pelanggaran aturan khusus. Generate ulang.':'Jadwal saat ini memenuhi aturan khusus mutlak.'}</div>${audit.errors.length?`<ul class="text-xs text-rose-700 list-disc pl-5">${audit.errors.slice(0,10).map(e=>'<li>'+escapeHtml(e)+'</li>').join('')}</ul>`:''}${audit.notes.length?`<ul class="text-xs text-amber-800 list-disc pl-5">${audit.notes.map(e=>'<li>'+escapeHtml(e)+'</li>').join('')}</ul>`:''}`:''}`:''}
+      </div>`;
     }
 
     function getTotalWeeklyCapacity() {
@@ -132,7 +353,7 @@
     }
     function teacherCanTeachSlot(t, day, jp) {
       return isRequestSlotActive(day,jp) && !(t?.unavailableDays || []).includes(day) &&
-        teacherRequestAt(t,day,jp) !== 'blocked';
+        teacherRequestAt(t,day,jp) !== 'blocked' && !specialTeacherBlocked(t,day,jp);
     }
     function teacherRequestReport(schedule = state.schedule) {
       const list = [];
@@ -146,10 +367,10 @@
           }
         }
       }
-      for (const t of state.teachers) {
+      for (const t of effectiveTeachers()) {
         for (const r of teacherRequests(t)) {
           const taught = attendance.has(JSON.stringify([t.id, r.day, r.jp]));
-          const active = isRequestSlotActive(r.day,r.jp) && !(t.unavailableDays || []).includes(r.day);
+          const active = teacherCanTeachSlot(t,r.day,r.jp);
           const fulfilled = r.type === 'blocked' ? !taught : taught && active;
           list.push({...r, teacherId:t.id, name:t.name, code:t.code, fulfilled, hard:r.type !== 'preferred', active});
         }
@@ -912,11 +1133,13 @@
     }
 
     function importBackupJSON(ev) {
+      if(!IS_ADMIN||workerRunning)return;
       const file = ev.target.files?.[0];
       ev.target.value = '';
       if (!file) return;
       const reader = new FileReader();
       reader.onload = () => {
+        if(!IS_ADMIN||workerRunning)return;
         try {
           const parsed = JSON.parse(reader.result);
           state = normalizeState(parsed);
@@ -1063,6 +1286,7 @@
               </h3>
               <button onclick="addBreak()" class="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-xs font-semibold cursor-pointer">+ Tambah</button>
             </div>
+            ${specialOn()?'<div class="text-xs bg-indigo-50 text-indigo-800 rounded-lg p-2 mb-2">Aturan khusus aktif: Senin istirahat 1 pukul 10.30–10.45; Jumat istirahat 2 pukul 12.15–13.00. Daftar di bawah adalah pengaturan dasar; jam harian efektif mengikuti aturan khusus.</div>':''}
             <div class="space-y-2.5 flex-1">
               ${state.breaks.length ? state.breaks.map((b, idx) => `
                 <div class="p-2.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
@@ -1603,8 +1827,9 @@
     // VALIDASI PRA-GENERATE (PRE-FLIGHT CHECK)
     // =========================================================================
     function runPreFlightCheck() {
-      const errors = [];
-      const warnings = [];
+      const policyCheck=specialPreflight();
+      const errors = [...policyCheck.errors];
+      const warnings = [...policyCheck.warnings];
       const activeDays = getActiveDays();
       const cap = getTotalWeeklyCapacity();
       if (!activeDays.length) errors.push('Tidak ada hari belajar aktif.');
@@ -1619,7 +1844,7 @@
       });
 
       // Cek tiap guru
-      state.teachers.forEach(t => {
+      effectiveTeachers().forEach(t => {
         const requests=teacherRequests(t);
         const availDays = activeDays.filter(d => Array.from({length:Number(d.jp)},(_,n)=>n+1).some(jp=>teacherCanTeachSlot(t,d.name,jp)));
         let maxTeacherJP = 0;
@@ -1632,7 +1857,7 @@
         const totalJP = tAsg.reduce((s, a) => s + Number(a.totalJP || 0), 0);
         const sessionDurations=tAsg.flatMap(a=>{
           const sub=state.subjects.find(x=>x.id===a.subjectId);
-          return parsePatternString(a.pattern,a.totalJP,state.rules.noSplitOneJP&&sub?.antiSplit);
+          return assignmentParts(a,sub);
         });
         const totalSessions=sessionDurations.length;
         const dayCapacities=availDays.map(d=>Array.from({length:Number(d.jp)},(_,i)=>i+1).filter(jp=>teacherCanTeachSlot(t,d.name,jp)).length);
@@ -1659,8 +1884,8 @@
         if (totalJP > maxTeacherJP) {
           errors.push(`Guru ${t.name}: beban ${totalJP} JP melebihi slot hari tersedianya (${maxTeacherJP} JP).`);
         }
-        if (state.rules.distMode === 'min4' && totalSessions > 0 && totalSessions < 4) {
-          warnings.push(`Guru ${t.name}: hanya memiliki ${totalSessions} sesi, tidak mungkin memenuhi target minimal 4 hari masuk.`);
+        if (state.rules.distMode === 'min4' && totalSessions > 0 && totalSessions < fairnessMinDays(t)) {
+          warnings.push(`Guru ${t.name}: hanya memiliki ${totalSessions} sesi, tidak mungkin memenuhi target minimal ${fairnessMinDays(t)} hari masuk.`);
         } else if (totalSessions > 0 && totalSessions < availDays.length && state.rules.distMode === 'proportional') {
           warnings.push(`Guru ${t.name}: hanya memiliki ${totalSessions} sesi untuk ${availDays.length} hari aktif.`);
         }
@@ -1670,10 +1895,11 @@
           state.classes.forEach(cls => {
             const clsSess = tAsg.filter(a => a.classId === cls.id).reduce((s, a) => {
               const sub = state.subjects.find(x => x.id === a.subjectId);
-              return s + parsePatternString(a.pattern, a.totalJP, state.rules.noSplitOneJP && sub?.antiSplit).length;
+              return s + assignmentParts(a,sub).length;
             }, 0);
-            if (clsSess > availDays.length) {
-              errors.push(`Guru ${t.name} di kelas ${cls.name}: ${clsSess} sesi melebihi ${availDays.length} hari tersedianya (melanggar aturan anti-2x).`);
+            const maxClassSessions=availDays.filter(d=>specialClassAllowed(t.id,cls.id,d.name)).reduce((sum,d)=>sum+sessionDayLimit(t.id,cls.id,d.name),0);
+            if (clsSess > maxClassSessions) {
+              errors.push(`Guru ${t.name} di kelas ${cls.name}: ${clsSess} sesi melebihi kapasitas ${maxClassSessions} sesi berdasarkan hari dan aturan kelas.`);
             }
           });
         }
@@ -1683,7 +1909,7 @@
           const firstSess = tAsg.filter(a => state.subjects.find(s => s.id === a.subjectId)?.firstPeriodOnly)
             .reduce((s, a) => {
               const sub = state.subjects.find(x => x.id === a.subjectId);
-              return s + parsePatternString(a.pattern, a.totalJP, state.rules.noSplitOneJP && sub?.antiSplit).length;
+              return s + assignmentParts(a,sub).length;
             }, 0);
           const firstAvail=availDays.filter(d=>{
             let firstJP=1;
@@ -1705,7 +1931,7 @@
         state.assignments.forEach(a => {
           const sub = state.subjects.find(s => s.id === a.subjectId);
           if (sub?.firstPeriodOnly && sub?.room) {
-            const sc = parsePatternString(a.pattern, a.totalJP, state.rules.noSplitOneJP && sub?.antiSplit).length;
+            const sc = assignmentParts(a,sub).length;
             roomFirstCount[sub.room] = (roomFirstCount[sub.room] || 0) + sc;
           }
         });
@@ -1732,6 +1958,7 @@
           : '<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700">SIAP</span>';
 
       el.innerHTML = `
+        ${renderSpecialPanel()}
         ${renderRequestSummary()}
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <!-- Hard Constraints -->
@@ -1891,7 +2118,7 @@
         const sub = state.subjects.find(s => s.id === a.subjectId);
         const tch = state.teachers.find(t => t.id === a.teacherId);
         if (!sub || !tch) return;
-        const parts = parsePatternString(a.pattern, a.totalJP, state.rules.noSplitOneJP && sub.antiSplit);
+        const parts = assignmentParts(a,sub);
         parts.forEach(dur => {
           sessions.push({
             sid: sid++,
@@ -1901,7 +2128,8 @@
             teacherId: a.teacherId,
             duration: dur,
             room: sub.room || '',
-            firstPeriodOnly: !!(state.rules.enforceFirstPeriod && sub.firstPeriodOnly)
+            firstPeriodOnly: !!(state.rules.enforceFirstPeriod && sub.firstPeriodOnly),
+            pkn: specialOn()&&isPKN(sub), ipas: specialOn()&&isIPAS(sub)
           });
         });
       });
@@ -1920,6 +2148,22 @@
 
         function solveSchedule(payload, onProgress) {
           const { classes, activeDays, lockedMap, sessions, teachers, rules, breaksAfter } = payload;
+          const policy=payload.policy||{enabled:false}, perDayBreaks=payload.dayBreaks||{};
+          const breakAt=(di,jp)=>perDayBreaks[activeDays[di].name]?!!perDayBreaks[activeDays[di].name][jp]:!!breaksAfter?.[jp];
+          const duty=(tid,di)=>policy.enabled&&(policy.duty[activeDays[di].name]||[]).includes(tid);
+          const extra=policy.enabled?policy.extra:null;
+          const classAllowed=(s,di)=>!extra||s.teacherId!==extra.dd||
+            (activeDays[di].name==='Senin'?s.classId===extra.xi:['Selasa','Kamis'].includes(activeDays[di].name)&&s.classId===extra.xiiTsm);
+          const maxSessions=(s,di)=>!rules.noSameTeacherSameClassSameDay?Infinity:extra&&(
+            (s.teacherId===extra.su&&s.classId===extra.xi&&['Selasa','Jumat'].includes(activeDays[di].name))||
+            (s.teacherId===extra.dd&&s.classId===extra.xiiTsm&&activeDays[di].name==='Selasa'))?2:1;
+          const dailyBounds=(tid,di)=>{const day=activeDays[di].name;if(extra&&tid===extra.dd){const n=extra.ddJP[day]||0;return [n,n];}return duty(tid,di)?[2,4]:[0,Infinity];};
+          const specialSlot=(s,di,jp)=>!policy.enabled||(classAllowed(s,di)&&(!s.ipas||(jp>=3&&jp<=activeDays[di].jp-2))&&
+            (s.teacherId!==policy.mr||activeDays[di].name!=='Kamis'||(jp<=4&&policy.xii.includes(s.classId))));
+          const extremeGap=(arr,di)=>{
+            const d=activeDays[di],avail=Array.from({length:d.jp},(_,i)=>i+1).filter(jp=>!lockedMap[d.name+'_'+jp]);
+            return avail.length>4&&arr.length===4&&[...avail.slice(0,2),...avail.slice(-2)].every(jp=>arr.includes(jp));
+          };
           const numDays = activeDays.length;
           const teacherUnavail = {};
           teachers.forEach(t => { teacherUnavail[t.id] = new Set(t.unavailableDays || []); });
@@ -1935,7 +2179,7 @@
               if(r.type==='preferred')preferredSlots.push({tid:t.id,di,jp});
             }
           }
-          const useRequests=requestMap.size>0;
+          const useRequests=requestMap.size>0||policy.enabled;
           const hasAssignments=new Set(sessions.map(s=>s.teacherId));
           const isBlocked=(tid,di,jp)=>requestMap.get(reqKey(tid,di,jp))==='blocked';
           // Kapasitas belajar per hari
@@ -1990,7 +2234,9 @@
             const co=classes.map(()=>new Uint8Array(slotCount));
             const to=teachers.map(()=>new Uint8Array(slotCount));
             const ro=roomIds.map(()=>new Uint8Array(slotCount));
-            const ctd=new Set(), used=new Uint8Array(sessions.length), chosen=[];
+            const ctd=new Map(), used=new Uint8Array(sessions.length), chosen=[];
+            const daily=teachers.map(()=>new Uint16Array(numDays)), dutyRefs=[];
+            if(policy.enabled) for(let di=0;di<numDays;di++)for(const t of teachers){const [min]=dailyBounds(t.id,di);if(min>0)dutyRefs.push({ti:tiById.get(t.id),di,min,options:[]});}
             const requiredRefs=requiredSlots.map(r=>({...r,ti:tiById.get(r.tid),pos:r.di*stride+r.jp}));
             const mandatoryBySlot=new Map(), preferredBySlot=new Set();
             for(const r of requiredRefs) mandatoryBySlot.set(reqKey(r.tid,r.di,r.jp),true);
@@ -2015,8 +2261,9 @@
                 for(let k=0;k+s.duration<=available.length;k++){
                   if(s.firstPeriodOnly&&k!==0)continue;
                   const jps=available.slice(k,k+s.duration);
-                  if(jps.some(jp=>isBlocked(s.teacherId,di,jp)))continue;
-                  if(rules.noCrossBreak&&jps.slice(0,-1).some(jp=>breaksAfter[jp]))continue;
+                  if(jps.some(jp=>isBlocked(s.teacherId,di,jp)||!specialSlot(s,di,jp)))continue;
+                  if(s.duration>dailyBounds(s.teacherId,di)[1])continue;
+                  if((rules.noCrossBreak||s.pkn)&&jps.slice(0,-1).some((jp,i)=>breakAt(di,jp)||(s.pkn&&jps[i+1]!==jp+1)))continue;
                   const pos=jps.map(jp=>di*stride+jp);
                   let merit=0;
                   for(const jp of jps){
@@ -2025,6 +2272,7 @@
                     if(preferredBySlot.has(key))merit+=12;
                   }
                   const cand={si,ci,ti,ri,di,pos,jps,merit,ctd:ci+'_'+ti+'_'+di};
+                  for(const r of dutyRefs)if(r.ti===ti&&r.di===di)r.options.push(cand);
                   arr.push(cand);
                   for(const slot of pos){const ref=classSlotRefs.get(ci+'_'+slot);if(ref)ref.options.push(cand);}
                 }
@@ -2047,22 +2295,37 @@
             });
             function valid(c){
               if(used[c.si])return false;
+              if(daily[c.ti][c.di]+c.jps.length>dailyBounds(sessions[c.si].teacherId,c.di)[1])return false;
               if(prior[c.si]>=0&&!used[prior[c.si]])return false;
-              if(rules.noSameTeacherSameClassSameDay&&ctd.has(c.ctd))return false;
+              if((ctd.get(c.ctd)||0)>=maxSessions(sessions[c.si],c.di))return false;
               for(const p of c.pos)if(co[c.ci][p]||to[c.ti][p]||(c.ri!==undefined&&ro[c.ri][p]))return false;
               return true;
             }
             function apply(c,flag){
               used[c.si]=flag;
+              daily[c.ti][c.di]+=(flag?1:-1)*c.jps.length;
               for(const p of c.pos){co[c.ci][p]=flag;to[c.ti][p]=flag;if(c.ri!==undefined)ro[c.ri][p]=flag;}
-              if(rules.noSameTeacherSameClassSameDay){if(flag)ctd.add(c.ctd);else ctd.delete(c.ctd);}
+              if(rules.noSameTeacherSameClassSameDay){const count=(ctd.get(c.ctd)||0)+(flag?1:-1);if(count)ctd.set(c.ctd,count);else ctd.delete(c.ctd);}
             }
             let nodes=0;
             const started=Date.now(), maxMs=3800;
             function search(){
-              if(chosen.length===sessions.length)return requiredRefs.every(r=>to[r.ti]?.[r.pos]);
+              if(chosen.length===sessions.length){
+                if(!requiredRefs.every(r=>to[r.ti]?.[r.pos])||!dutyRefs.every(r=>daily[r.ti]?.[r.di]>=r.min))return false;
+                if(policy.enabled) for(let ti=0;ti<teachers.length;ti++)for(let di=0;di<numDays;di++){
+                  const arr=daySlots[di].filter(jp=>to[ti][di*stride+jp]);
+                  if(extremeGap(arr,di))return false;
+                }
+                return true;
+              }
               if(++nodes>30000 || Date.now()-started>maxMs)return false;
               let best=null;
+              for(const r of dutyRefs){
+                if(daily[r.ti]?.[r.di]>=r.min)continue;
+                const opts=r.options.filter(valid);
+                if(!opts.length)return false;
+                if(!best||opts.length<best.length)best=opts;
+              }
               // Prioritas atas JP wajib dan slot kelas yang harus penuh.
               for(const r of requiredRefs){
                 if(to[r.ti]?.[r.pos])continue;
@@ -2116,8 +2379,34 @@
             return seed;
           }
 
+          // Jadwal lama yang strukturnya masih cocok dapat menjadi seed untuk
+          // optimasi ulang, tanpa kehilangan solusi yang sudah valid.
+          function seedFromPrevious(){
+            const before=payload.previousSchedule;
+            if(!before||!policy.enabled)return null;
+            const used=new Set(),seed={};
+            for(const cls of classes){
+              seed[cls.id]=[];
+              for(let di=0;di<numDays;di++){
+                const day=activeDays[di], slots=before[cls.id]?.[day.name]||{};
+                const keys=Array.from({length:day.jp},(_,i)=>i+1).filter(jp=>!lockedMap[day.name+'_'+jp]);
+                const list=[];
+                for(let k=0;k<keys.length;){
+                  const e=slots[keys[k]];
+                  if(!e){list.push({gap:true,duration:1,firstPeriodOnly:false});k++;continue;}
+                  let end=k+1;
+                  while(end<keys.length&&slots[keys[end]]?.sessionId===e.sessionId&&slots[keys[end]]?.assignmentId===e.assignmentId)end++;
+                  const cand=sessions.find(c=>!used.has(c.sid)&&c.classId===cls.id&&c.assignmentId===e.assignmentId&&c.teacherId===e.teacherId&&c.subjectId===e.subjectId&&c.duration===end-k);
+                  if(!cand)return null;
+                  used.add(cand.sid);list.push(cand);k=end;
+                }
+                seed[cls.id].push(list);
+              }
+            }
+            return used.size===sessions.length?seed:null;
+          }
           // Fase 1A: Partisi Hari per Kelas
-          const seeded=seedWithRequests();
+          const seeded=seedFromPrevious()||seedWithRequests();
           const classDays = seeded || {}; // classId -> array of numDays arrays of sessions
           for (const cls of (seeded?[]:classes)) {
             const clsSess = sessions.filter(s => s.classId === cls.id).sort((a, b) => (b.firstPeriodOnly - a.firstPeriodOnly) || (b.duration - a.duration));
@@ -2142,7 +2431,7 @@
                   for(let jp=1;jp<=d.jp;jp++)if(!lockedMap[d.name+'_'+jp]&&!isBlocked(s.teacherId,di,jp))avail++;
                   if(avail<s.duration)continue;
                 }
-                if (rules.noSameTeacherSameClassSameDay && buckets[di].some(x => x.teacherId === s.teacherId)) continue;
+                if (!classAllowed(s,di)||buckets[di].filter(x=>x.teacherId===s.teacherId).length>=maxSessions(s,di)) continue;
                 if (!rules.noSameTeacherSameClassSameDay && buckets[di].some(x => x.assignmentId === s.assignmentId)) continue;
                 if (s.firstPeriodOnly && buckets[di].some(x => x.firstPeriodOnly)) continue;
 
@@ -2181,7 +2470,7 @@
           function evaluate(computeSoft) {
             let hard = 0;
             const conflictSlots = [];
-            let requestHard=0, requestPreferredMiss=0;
+            let requestHard=0, requestPreferredMiss=0, policySoft=0;
             const requestAttendance=new Set();
             const tSlot = {}; // teacher_day_jp -> count
             const rSlot = {}; // room_day_jp -> count
@@ -2202,11 +2491,11 @@
                     hard += 10;
                     conflictSlots.push({ classId: cls.id, di });
                   }
-                  if (rules.noSameTeacherSameClassSameDay && seenT[s.teacherId]) {
+                  if ((seenT[s.teacherId]||0)>=maxSessions(s,di)) {
                     hard += 5;
                     conflictSlots.push({ classId: cls.id, di });
                   }
-                  seenT[s.teacherId] = true;
+                  seenT[s.teacherId] = (seenT[s.teacherId]||0)+1;
                   if (s.firstPeriodOnly) firstCount++;
                 }
                 if (firstCount > 1) {
@@ -2230,15 +2519,16 @@
                     hard += 8;
                     conflictSlots.push({ classId: cls.id, di });
                   }
-                  if (rules.noCrossBreak) {
+                  if (rules.noCrossBreak||s.pkn) {
                     for (let i = 0; i < p.jps.length - 1; i++) {
-                      if (breaksAfter[p.jps[i]]) {
+                      if (breakAt(di,p.jps[i])||(s.pkn&&p.jps[i+1]!==p.jps[i]+1)) {
                         hard += 3;
                         conflictSlots.push({ classId: cls.id, di });
                       }
                     }
                   }
                   for (const jp of p.jps) {
+                    if(!specialSlot(s,di,jp)){hard+=8;conflictSlots.push({classId:cls.id,di});}
                     if(useRequests){
                       requestAttendance.add(reqKey(s.teacherId,di,jp));
                       if(isBlocked(s.teacherId,di,jp)){ requestHard++; hard+=8; conflictSlots.push({classId:cls.id,di}); }
@@ -2251,7 +2541,7 @@
                       if (rSlot[rk]) { hard += 1; conflictSlots.push({ classId: cls.id, di }); }
                       rSlot[rk] = (rSlot[rk] || 0) + 1;
                     }
-                    if (computeSoft) {
+                    if (computeSoft||policy.enabled) {
                       if (!tDays[s.teacherId]) tDays[s.teacherId] = new Set();
                       tDays[s.teacherId].add(di);
                       if (jp === firstLearningJP) tFirst[s.teacherId] = (tFirst[s.teacherId] || 0) + 1;
@@ -2278,6 +2568,20 @@
                 }
               }
               if(computeSoft) for(const r of preferredSlots) if(!requestAttendance.has(reqKey(r.tid,r.di,r.jp))) requestPreferredMiss++;
+            }
+            if(policy.enabled){
+              const target=(tid,di)=>{for(const cls of classes)if(classDays[cls.id].some(l=>l.some(s=>!s.gap&&s.teacherId===tid)))conflictSlots.push({classId:cls.id,di});};
+              for(let di=0;di<numDays;di++){
+                const pair=policy.duty[activeDays[di].name]||[];
+                const arr=tid=>[...new Set(tDayJPs[tid+'_'+di]||[])].sort((a,b)=>a-b);
+                for(const t of teachers){const [min,max]=dailyBounds(t.id,di),n=arr(t.id).length;if(n<min||n>max){hard+=8*(n<min?min-n:n-max);target(t.id,di);}}
+                if(computeSoft&&pair.length===2){const b=arr(pair[1]);policySoft+=100*arr(pair[0]).filter(jp=>b.includes(jp)).length;}
+                for(const t of teachers){
+                  const a=arr(t.id);
+                  if(extremeGap(a,di)){hard+=8;target(t.id,di);}
+                  if(computeSoft)for(let i=1;i<a.length;i++)policySoft+=25*Math.max(0,a[i]-a[i-1]-2);
+                }
+              }
             }
             let soft = 0;
             if (computeSoft) {
@@ -2312,9 +2616,10 @@
               let dayPen = 0;
               const minTarget = Number(rules.minTeacherDays) || 4;
               if (rules.distMode === 'min4') {
-                dayPen = dayCountArr.reduce((s, d) => {
+                dayPen = dayCountArr.reduce((s, d, i) => {
                   if (d === 0) return s;
-                  return s + (d < minTarget ? (minTarget - d) * 6 : 0);
+                  const target=extra&&teachers[i].id===extra.su?Math.min(minTarget,2):extra&&teachers[i].id===extra.dd?Math.min(minTarget,3):minTarget;
+                  return s + (d < target ? (target - d) * 6 : 0);
                 }, 0);
               } else if (rules.distMode === 'proportional') {
                 dayPen = dayCountArr.reduce((s, d) => s + (numDays - d), 0) * 2;
@@ -2327,7 +2632,7 @@
                    + firstPen * (rules.weightFirstPeriod || 0)
                    + lastPen * (rules.weightLastPeriod || 0)
                    + totalGap * (rules.weightGap || 0)
-                   + requestPreferredMiss * 30;
+                   + requestPreferredMiss * 30 + policySoft;
             }
             return { hard, soft, conflictSlots, requestHard, requestPreferredMiss };
           }
@@ -2496,7 +2801,7 @@
     }
 
     function schedulingFingerprint() {
-      return JSON.stringify([state.classes,state.subjects,state.teachers,state.assignments,state.days,state.lockedSlots,state.breaks,state.rules,state.schedule]);
+      return JSON.stringify([state.classes,state.subjects,state.teachers,state.assignments,state.days,state.lockedSlots,state.breaks,state.rules,state.schedule,state.schoolPolicy,state.school.startTime,state.school.jpDuration]);
     }
     function applyGeneratorResult(res,fingerprint) {
       workerRunning=false;
@@ -2514,8 +2819,10 @@
         for(const entry of generatedEntries)actualByAssignment.set(entry.assignmentId,(actualByAssignment.get(entry.assignmentId)||0)+1);
         const expectedJP=state.assignments.reduce((sum,a)=>sum+Number(a.totalJP||0),0);
         const incomplete=generatedEntries.length!==expectedJP || state.assignments.some(a=>(actualByAssignment.get(a.id)||0)!==Number(a.totalJP||0));
-        if(rejected.length || incomplete || (report.length>0 && res.hard>0)) {
+        const policyAudit=auditSpecial(res.schedule);
+        if(rejected.length || incomplete || policyAudit.errors.length || ((report.length>0||specialOn()) && res.hard>0)) {
           message=incomplete?'Generator belum menempatkan semua JP ampuan. Jadwal lama dipertahankan.':'Tidak ditemukan jadwal yang memenuhi semua aturan mutlak. Jadwal lama dipertahankan.';
+          if(policyAudit.errors.length)message+=' Aturan khusus: '+policyAudit.errors.slice(0,3).join('; ')+'.';
           if(rejected.length)message+=' Request belum terpenuhi: '+rejected.slice(0,3).map(r=>r.name+' '+r.day+' JP '+r.jp+' ('+REQUEST_LABEL[r.type]+')').join('; ')+(rejected.length>3?' + '+(rejected.length-3)+' lainnya.':'.');
         } else {
           state.schedule=res.schedule;
@@ -2549,13 +2856,13 @@
       const activeDays = getActiveDays();
       const lockedMap = {};
       state.lockedSlots.forEach(s => { lockedMap[s.day + '_' + s.jp] = true; });
-      const breaksAfter = {};
-      state.breaks.forEach(b => { breaksAfter[b.afterJP] = true; });
+      const breaksAfter = {},dayBreaks={};
+      for(const d of activeDays){dayBreaks[d.name]={};for(const [jp,rows] of Object.entries(getDayTimeline(d.name).byJP))if(rows.length){dayBreaks[d.name][jp]=true;breaksAfter[jp]=true;}}
       // Deep-copy agar perubahan admin saat generator berjalan tidak mengubah payload fallback.
       const payload = JSON.parse(JSON.stringify({
         classes: state.classes, activeDays, lockedMap, sessions: buildSessionsData(),
-        teachers: state.teachers.map(t=>({...t,slotRequests:teacherRequests(t)})),
-        rules: state.rules, breaksAfter
+        teachers: effectiveTeachers(),
+        rules: state.rules, breaksAfter, dayBreaks, policy:getSpecialSpec(), previousSchedule:state.schedule
       }));
 
       let workerUrl=null;
@@ -2639,12 +2946,13 @@
     function buildSplitCellMaps(getEntryFn, activeDays, maxJP) {
       // getEntryFn(dayName, jp) -> { sessionKey, subjectId, teacherId, classId, room, ... } | null
       const cellMap = {}; // dayName -> jp -> { entry, rowspan, segIdx, segTotal, skip }
-      const breakSet = new Set(state.breaks.map(b => Number(b.afterJP)));
+      const combinedBreakSet = new Set(activeDays.flatMap(d=>Object.entries(getDayTimeline(d.name).byJP).filter(([jp,rows])=>rows.length).map(([jp])=>Number(jp))));
 
       for (const d of activeDays) {
         const dayName = d.name;
         cellMap[dayName] = {};
         const dayJP = d.jp;
+        const breakSet=specialOn()?new Set(Object.entries(getDayTimeline(d.name).byJP).filter(([jp,rows])=>rows.length).map(([jp])=>Number(jp))):combinedBreakSet;
 
         // Kumpulkan semua segmen per sessionKey dalam hari yang sama (untuk label 1/2, 2/2)
         const segments = [];
@@ -2735,12 +3043,8 @@
       // Cek anti-2x guru di kelas sama pada hari berbeda
       if (state.rules.noSameTeacherSameClassSameDay && day1 !== day2) {
         const dayObj = state.schedule?.[classId]?.[day2] || {};
-        for (const [kjp, val] of Object.entries(dayObj)) {
-          if (Number(kjp) === jp2) continue;
-          if (val && val.teacherId === e1.teacherId && val.sessionId !== e1.sessionId) {
-            return { safe: false, reason: `${tch1?.code} sudah mengajar di kelas ini hari ${day2}` };
-          }
-        }
+        const sessionIds=new Set(Object.entries(dayObj).filter(([key,val])=>Number(key)!==jp2&&val?.teacherId===e1.teacherId).map(([key,val])=>val.sessionId));sessionIds.add(e1.sessionId);
+        if(sessionIds.size>sessionDayLimit(e1.teacherId,classId,day2))return {safe:false,reason:`${tch1?.code} melebihi batas sesi di kelas ini hari ${day2}`};
       }
 
       if (e2) {
@@ -2760,6 +3064,13 @@
         }
       }
 
+      if(specialOn()){
+        if(isPKN(sub1)||isPKN(state.subjects.find(s=>s.id===e2?.subjectId)))return {safe:false,reason:'PKN harus dipindah sebagai blok 2 JP melalui Generate ulang.'};
+        const orig=state.schedule, copy={...orig,[classId]:{...orig[classId],[day1]:{...orig[classId][day1]},[day2]:{...orig[classId][day2]}}};
+        copy[classId][day2][jp2]=e1;if(e2)copy[classId][day1][jp1]=e2;else delete copy[classId][day1][jp1];
+        const previous=new Set(auditSpecial(orig).errors), added=auditSpecial(copy).errors.find(e=>!previous.has(e));
+        if(added)return {safe:false,reason:added};
+      }
       return { safe: true, reason: e2 ? 'Aman untuk ditukar' : 'Aman untuk dipindah' };
     }
 
@@ -2919,7 +3230,7 @@
 
       let rowsHtml = '';
       for (let jp = 1; jp <= maxJP; jp++) {
-        const timeStr = refTimes[jp]?.label || '';
+        const timeStr = weeklyTimeLabel(jp,activeDays);
         rowsHtml += `<tr>
           <td class="border border-slate-200 bg-slate-50 text-center font-bold text-xs px-2 py-2 w-12">${jp}</td>
           <td class="border border-slate-200 bg-slate-50 text-center text-[10px] text-slate-500 px-1.5 py-2 w-24 whitespace-nowrap">${timeStr}</td>
@@ -2969,11 +3280,11 @@
         rowsHtml += `</tr>`;
 
         // Baris Istirahat sejajar penuh
-        const brks = getBreakAfterJP(jp);
+        const brks = specialOn()?[]:getBreakAfterJP(jp);
         brks.forEach(b => {
           rowsHtml += `<tr class="bg-amber-50/90">
             <td colspan="${activeDays.length + 2}" class="border border-amber-200 text-center text-[11px] font-bold text-amber-800 py-1.5 tracking-wide">
-              ${escapeHtml(b.label)} (${b.duration} menit)
+              ${escapeHtml(b.label)}${b.dayNames?'':' '+escapeHtml((b.start||'')+'–'+(b.end||''))} (${b.duration} menit)
             </td>
           </tr>`;
         });
@@ -3012,7 +3323,7 @@
       for (let jp = 1; jp <= maxJP; jp++) {
         rowsHtml += `<tr>
           <td class="border border-slate-200 bg-slate-50 text-center font-bold text-xs py-2 w-12">${jp}</td>
-          <td class="border border-slate-200 bg-slate-50 text-center text-[10px] text-slate-500 py-2 w-24">${refTimes[jp]?.label || ''}</td>
+          <td class="border border-slate-200 bg-slate-50 text-center text-[10px] text-slate-500 py-2 w-24">${weeklyTimeLabel(jp,activeDays)}</td>
         `;
         for (const d of activeDays) {
           if (jp > d.jp) { rowsHtml += `<td class="border border-slate-200 bg-slate-100/70"></td>`; continue; }
@@ -3033,8 +3344,8 @@
           `;
         }
         rowsHtml += `</tr>`;
-        getBreakAfterJP(jp).forEach(b => {
-          rowsHtml += `<tr class="bg-amber-50/90"><td colspan="${activeDays.length + 2}" class="border border-amber-200 text-center text-[11px] font-bold text-amber-800 py-1.5">${escapeHtml(b.label)} (${b.duration} menit)</td></tr>`;
+        (specialOn()?[]:getBreakAfterJP(jp)).forEach(b => {
+          rowsHtml += `<tr class="bg-amber-50/90"><td colspan="${activeDays.length + 2}" class="border border-amber-200 text-center text-[11px] font-bold text-amber-800 py-1.5">${escapeHtml(b.label)}${b.dayNames?'':' '+escapeHtml((b.start||'')+'–'+(b.end||''))} (${b.duration} menit)</td></tr>`;
         });
       }
 
@@ -3080,7 +3391,7 @@
         }
         rowsHtml += `</tr>`;
         getBreakAfterJP(jp, selectedMasterDay).forEach(b => {
-          rowsHtml += `<tr class="bg-amber-50/90"><td colspan="${state.classes.length + 2}" class="border border-amber-200 text-center text-[11px] font-bold text-amber-800 py-1.5">${escapeHtml(b.label)} (${b.duration} menit)</td></tr>`;
+          rowsHtml += `<tr class="bg-amber-50/90"><td colspan="${state.classes.length + 2}" class="border border-amber-200 text-center text-[11px] font-bold text-amber-800 py-1.5">${escapeHtml(b.label)}${b.dayNames?'':' '+escapeHtml((b.start||'')+'–'+(b.end||''))} (${b.duration} menit)</td></tr>`;
         });
       }
       return `
@@ -3114,7 +3425,7 @@
       for (let jp = 1; jp <= maxJP; jp++) {
         tbody += `<tr>
           <td style="text-align:center;font-weight:700;width:40px;">${jp}</td>
-          <td style="text-align:center;font-size:10px;width:82px;white-space:nowrap;">${refTimes[jp]?.label || ''}</td>
+          <td style="text-align:center;font-size:10px;width:82px;white-space:nowrap;">${weeklyTimeLabel(jp,activeDays)}</td>
         `;
         for (const d of activeDays) {
           if (jp > d.jp) { tbody += `<td style="background:#f8fafc;"></td>`; continue; }
@@ -3138,8 +3449,8 @@
           tbody += `<td rowspan="${info.rowspan}" style="text-align:center;">${cellContent}</td>`;
         }
         tbody += `</tr>`;
-        getBreakAfterJP(jp).forEach(b => {
-          tbody += `<tr class="break-row"><td colspan="${activeDays.length + 2}">${escapeHtml(b.label)} (${b.duration} menit)</td></tr>`;
+        (specialOn()?[]:getBreakAfterJP(jp)).forEach(b => {
+          tbody += `<tr class="break-row"><td colspan="${activeDays.length + 2}">${escapeHtml(b.label)}${b.dayNames?'':' '+escapeHtml((b.start||'')+'–'+(b.end||''))} (${b.duration} menit)</td></tr>`;
         });
       }
 
@@ -3251,7 +3562,7 @@
         }
         tbody += `</tr>`;
         getBreakAfterJP(jp, dayName).forEach(b => {
-          tbody += `<tr class="break-row"><td colspan="${state.classes.length + 2}">${escapeHtml(b.label)} (${b.duration} menit)</td></tr>`;
+          tbody += `<tr class="break-row"><td colspan="${state.classes.length + 2}">${escapeHtml(b.label)}${b.dayNames?'':' '+escapeHtml((b.start||'')+'–'+(b.end||''))} (${b.duration} menit)</td></tr>`;
         });
       }
 
@@ -3448,6 +3759,7 @@
       if(IS_ADMIN) for(const r of teacherRequestReport().filter(r=>r.hard&&!r.fulfilled)){
         list.push({type:'Request '+REQUEST_LABEL[r.type],day:r.day,jp:r.jp,name:r.name,detail:r.type==='required'?'Guru belum mengajar pada JP wajib':'Guru mengajar pada JP terlarang'});
       }
+      if(IS_ADMIN)for(const e of auditSpecial(state.schedule).errors)list.push({type:'Aturan Khusus',day:'—',jp:'—',name:'Sekolah',detail:e});
       return list;
     }
 
@@ -3550,7 +3862,7 @@
                   <td class="px-4 py-2.5 text-center font-bold text-blue-700">${s.totalJP}</td>
                   <td class="px-4 py-2.5 text-center font-semibold">
                     ${state.rules.distMode === 'min4'
-                      ? `<span class="px-2 py-0.5 rounded-full text-xs font-bold ${s.daysCount >= (state.rules.minTeacherDays || 4) ? 'bg-emerald-100 text-emerald-700' : (s.totalJP > 0 ? 'bg-amber-100 text-amber-700' : 'text-slate-400')}">${s.daysCount}/${activeDays.length} hari${s.totalJP > 0 ? (s.daysCount >= (state.rules.minTeacherDays || 4) ? ' ✓' : ' (min 4)') : ''}</span>`
+                      ? `<span class="px-2 py-0.5 rounded-full text-xs font-bold ${s.daysCount >= fairnessMinDays(s.teacher) ? 'bg-emerald-100 text-emerald-700' : (s.totalJP > 0 ? 'bg-amber-100 text-amber-700' : 'text-slate-400')}">${s.daysCount}/${activeDays.length} hari${s.totalJP > 0 ? (s.daysCount >= fairnessMinDays(s.teacher) ? ' ✓' : ' (min '+fairnessMinDays(s.teacher)+')') : ''}</span>`
                       : `${s.daysCount}/${activeDays.length} hari`}
                   </td>
                   <td class="px-4 py-2.5 text-center">${s.firstCount}x</td>
