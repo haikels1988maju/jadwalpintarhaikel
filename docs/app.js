@@ -1,4 +1,4 @@
-// JadwalPintarHaikel — Update 2.7: Tanda tangan Wakil Kepala Sekolah Bidang Kurikulum
+// JadwalPintarHaikel — Update 2.8: NV pagi Senin/Jumat, libur Selasa atau Rabu, piket Kamis
     // =========================================================================
     // KONSTANTA & HELPER DASAR
     // =========================================================================
@@ -148,6 +148,8 @@
     const SPECIAL_DUTY = {Senin:['AM','RN'],Selasa:['RF','MT'],Rabu:['MD','MA'],Kamis:['RY','NV'],Jumat:['DT','EM']};
     const FREE_DAY_CODES=['NV','RZ','ND'];
     const MORNING_MTK_CODES=['AM','DA'];
+    const NV_MORNING_DAYS=['Senin','Jumat'];
+    const NV_OFF_CHOICES=['Selasa','Rabu'];
     function isMTK(s){return !!s&&(['MTK','MATEMATIKA'].includes(normalizedCode(s.code))||/^MATEMATIKA(?:\b|$)/i.test(String(s.name||'').trim()));}
     function morningMtkSlotAllowed(day,jp){
       const slot=getDayTimeline(day).slots[jp];
@@ -196,20 +198,28 @@
       return {enabled:true,errors,map,ipas,pkn,xii,mr:map.MR,off,duty,extra,
         freeTeachers:FREE_DAY_CODES.map(c=>map[c]).filter(Boolean),
         morning:{teachers:MORNING_MTK_CODES.map(c=>map[c]).filter(Boolean),subjects:mtk,slots:morningSlots},
-        rz:map.RZ,xiiAphp:xiiAphp[0]?.id};
+        rz:map.RZ,xiiAphp:xiiAphp[0]?.id,nv:map.NV,nvMorningDays:NV_MORNING_DAYS.slice(),nvOffChoices:NV_OFF_CHOICES.slice()};
     }
     function specialTeacherOff(t,day){
       if(!specialOn())return false;
       const code=normalizedCode(t?.code);
       return (SPECIAL_OFF[code]||[]).includes(day)||(extraOn()&&(EXTRA_OFF[code]||[]).includes(day))||(code==='MR'&&state.schoolPolicy.mrOnlyThursday&&day!=='Kamis');
     }
-    function specialTeacherBlocked(t,day,jp){return specialTeacherOff(t,day)||(specialOn()&&normalizedCode(t?.code)==='MR'&&day==='Kamis'&&jp>4);}
+    function specialTeacherBlocked(t,day,jp){
+      const code=normalizedCode(t?.code);
+      return specialTeacherOff(t,day)||(specialOn()&&((code==='MR'&&day==='Kamis'&&jp>4)||(code==='NV'&&NV_MORNING_DAYS.includes(day)&&!morningMtkSlotAllowed(day,jp))));
+    }
     function effectiveTeachers(){
       return state.teachers.map(t=>{
         const requests=teacherRequests(t), unavailableDays=[...new Set([...(t.unavailableDays||[]),...DAYS_LIST.filter(d=>specialTeacherOff(t,d))])];
         if(specialOn()&&normalizedCode(t.code)==='MR'){
           for(let jp=1;jp<=4;jp++)if(!requests.some(r=>r.day==='Kamis'&&r.jp===jp&&r.type==='required'))requests.push({day:'Kamis',jp,type:'required'});
           for(let jp=5;jp<=getDayConfig('Kamis').jp;jp++)if(!requests.some(r=>r.day==='Kamis'&&r.jp===jp&&r.type==='blocked'))requests.push({day:'Kamis',jp,type:'blocked'});
+        }
+        if(specialOn()&&normalizedCode(t.code)==='NV'){
+          for(const day of NV_MORNING_DAYS)for(let jp=1;jp<=getDayConfig(day).jp;jp++){
+            if(!morningMtkSlotAllowed(day,jp)&&!requests.some(r=>r.day===day&&r.jp===jp&&r.type==='blocked'))requests.push({day,jp,type:'blocked'});
+          }
         }
         return {...t,unavailableDays,slotRequests:requests};
       });
@@ -230,9 +240,10 @@
         if((spec.off[tid]||[]).includes(d.name))errors.push(code+' tidak boleh mengajar '+d.name+' JP '+jp);
         if(tid===spec.mr&&d.name==='Kamis'&&(jp>4||!spec.xii.includes(cls.id)))errors.push('MR Kamis hanya kelas XII JP 1–4: '+cls.name+' JP '+jp);
         if(spec.extra&&!specialClassAllowed(tid,cls.id,d.name))errors.push('DD '+d.name+': kelas '+cls.name+' tidak diizinkan.');
-        if((spec.extra&&[spec.extra.su,spec.extra.dd,spec.extra.hk].includes(tid))||tid===spec.rz){
+        if((spec.extra&&[spec.extra.su,spec.extra.dd,spec.extra.hk].includes(tid))||tid===spec.rz||tid===spec.nv){
           const k=JSON.stringify([tid,cls.id,d.name]);if(!dailySessions.has(k))dailySessions.set(k,new Set());dailySessions.get(k).add(e.sessionId);
         }
+        if(tid===spec.nv&&spec.nvMorningDays.includes(d.name)&&!(spec.morning.slots[d.name]||[]).includes(jp))errors.push('NV '+cls.name+' '+d.name+' JP '+jp+' harus selesai sebelum Zuhur (12.15).');
         if(spec.morning.teachers.includes(tid)&&spec.morning.subjects.includes(e.subjectId)&&!(spec.morning.slots[d.name]||[]).includes(jp))errors.push(code+' MTK '+cls.name+' '+d.name+' JP '+jp+' harus sebelum Zuhur (12.15).');
         if(spec.ipas.includes(e.subjectId)&&(jp<3||jp>d.jp-2))errors.push('IPAS '+cls.name+' '+d.name+' JP '+jp+' di luar rentang.');
         if(spec.pkn.includes(e.subjectId)){
@@ -251,6 +262,11 @@
         const t=state.teachers.find(t=>t.id===tid),active=getActiveDays();
         if(active.length&&active.every(d=>(attendance.get(key(tid,d.name))||new Set()).size>0))errors.push(t?.code+' harus mempunyai minimal satu hari aktif tanpa mengajar.');
         for(const d of active)if((t?.unavailableDays||[]).includes(d.name)&&(attendance.get(key(tid,d.name))||new Set()).size)errors.push(t?.code+' mengajar pada hari libur '+d.name+'.');
+      }
+      if(spec.nv){
+        const off=spec.nvOffChoices.filter(d=>getDayConfig(d).active&&!(attendance.get(key(spec.nv,d))||new Set()).size);
+        if(off.length!==1)errors.push('NV harus kosong tepat satu hari antara Selasa dan Rabu.');
+        for(const day of ['Senin','Kamis','Jumat'])if(getDayConfig(day).active&&!(attendance.get(key(spec.nv,day))||new Set()).size)errors.push('NV harus mengajar pada '+day+'.');
       }
       if(spec.mr){const a=attendance.get(key(spec.mr,'Kamis'))||new Set();for(let jp=1;jp<=4;jp++)if(!a.has(jp))errors.push('MR belum mengajar Kamis JP '+jp);}
       for(const list of groups.values()){
@@ -304,6 +320,12 @@
         const t=state.teachers.find(t=>t.id===tid);
         if(!getActiveDays().some(d=>(t.unavailableDays||[]).includes(d.name)))errors.push(t.code+': pilih minimal satu hari aktif libur di Data Guru agar generator mempertahankan hari kosong.');
       }
+      if(spec.nv){
+        const nv=state.teachers.find(t=>t.id===spec.nv),active=getActiveDays();
+        const off=active.filter(d=>(nv.unavailableDays||[]).includes(d.name)).map(d=>d.name);
+        if(off.length!==1||!spec.nvOffChoices.includes(off[0]))errors.push('NV: pilih tepat satu hari libur aktif, Selasa atau Rabu, di Data Guru.');
+        for(const day of ['Senin','Selasa','Rabu','Kamis','Jumat'])if(!getDayConfig(day).active)errors.push('NV: hari '+day+' harus aktif untuk paket aturan ini.');
+      }
       for(const tid of spec.morning.teachers){
         const t=state.teachers.find(t=>t.id===tid),asg=state.assignments.filter(a=>a.teacherId===tid&&spec.morning.subjects.includes(a.subjectId));
         const caps=getActiveDays().map(d=>{const n=(spec.morning.slots[d.name]||[]).filter(jp=>teacherCanTeachSlot(t,d.name,jp)).length;return (spec.duty[d.name]||[]).includes(tid)?Math.min(n,4):n;});
@@ -350,7 +372,7 @@
       const enabled=specialOn(),pf=specialPreflight(),audit=auditSpecial(state.schedule);
       return `<div class="bg-white rounded-2xl border border-indigo-200 p-5 mb-4 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-bold text-indigo-900">Aturan Khusus Sekolah &amp; Guru Piket</h3><span class="text-xs font-bold ${enabled?'text-emerald-700':'text-slate-500'}">${enabled?'AKTIF':'NONAKTIF'}</span></div>
-        <p class="text-xs text-slate-600">Istirahat 1: Senin 10.30–10.45, Selasa–Jumat 09.45–10.00. Istirahat 2: Senin–Kamis 12.15–12.40, Jumat 12.15–13.00. IPAS JP 3 sampai sebelum 2 JP terakhir; PKN blok utuh 2 JP. MR Kamis JP 1–4 kelas XII, Jumat libur. RF Senin, SG Jumat, RN Rabu, MD Selasa libur. Guru piket mengajar 2–4 JP pada hari piket dan tidak boleh mengajar bersamaan. NV, RZ, ND wajib punya minimal satu hari kosong; MTK AM dan DA selesai paling lambat 12.15 (sebelum istirahat Zuhur). RZ boleh dua sesi XII APHP pada hari sama. Jeda panjang diminimalkan.</p>
+        <p class="text-xs text-slate-600">Istirahat 1: Senin 10.30–10.45, Selasa–Jumat 09.45–10.00. Istirahat 2: Senin–Kamis 12.15–12.40, Jumat 12.15–13.00. IPAS JP 3 sampai sebelum 2 JP terakhir; PKN blok utuh 2 JP. MR Kamis JP 1–4 kelas XII, Jumat libur. RF Senin, SG Jumat, RN Rabu, MD Selasa libur. Guru piket mengajar 2–4 JP pada hari piket dan tidak boleh mengajar bersamaan. NV kosong tepat satu hari (Selasa atau Rabu), Senin dan Jumat hanya sampai 12.15 dan Kamis piket 2–4 JP. RZ dan ND tetap punya minimal satu hari kosong; MTK AM dan DA selesai paling lambat 12.15 (sebelum istirahat Zuhur). RZ boleh dua sesi XII APHP pada hari sama. Jeda panjang diminimalkan.</p>
         <label class="flex items-center gap-2 text-xs font-semibold"><input id="mrOnlyThursdayPolicy" type="checkbox" ${state.schoolPolicy?.mrOnlyThursday?'checked':''} ${workerRunning?'disabled':''}> MR hanya boleh mengajar hari Kamis (selain Kamis libur)</label>
         <label class="flex items-center gap-2 text-xs font-semibold"><input id="additionalSchoolPolicy" type="checkbox" ${state.schoolPolicy?.additionalRules?'checked':''} ${workerRunning?'disabled':''}> Aktifkan aturan tambahan SU (Selasa/Jumat), DD (Senin XI TSM 4 JP + XII TSM 6 JP, Kamis XII TSM 8 JP), HK (Jumat libur).</label>
         <div class="flex flex-wrap gap-2"><button ${workerRunning?'disabled':''} onclick="setSpecialPolicy(true,document.getElementById('mrOnlyThursdayPolicy').checked,document.getElementById('additionalSchoolPolicy').checked)" class="bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg px-4 py-2 text-xs font-bold">${enabled?'Simpan pilihan aturan':'Aktifkan aturan khusus'}</button>${enabled?'<button onclick="setSpecialPolicy(false)" class="border rounded-lg px-4 py-2 text-xs font-bold">Nonaktifkan</button>':''}</div>
@@ -1187,6 +1209,34 @@
       showToast('Backup JSON berhasil diunduh.', 'success');
     }
 
+    function normalizeImportedBackup(parsed,current=state){
+      // Only the specifically marked V2.8 schedule-update package merges print metadata.
+      // Ordinary user backups still restore their own saved metadata without surprises.
+      if(parsed?.__jadwalUpdate==='NV_V28'){
+        const {__jadwalUpdate,...rest}=parsed;
+        parsed=rest;
+        const currentIds=new Set((current?.classes||[]).map(c=>c.id));
+        const incomingClasses=Array.isArray(parsed.classes)?parsed.classes:[];
+        const sameIds=incomingClasses.length>0&&incomingClasses.length===currentIds.size&&incomingClasses.every(c=>currentIds.has(c.id));
+        const sameName=!!normalizedCode(current?.school?.name)&&normalizedCode(current.school.name)===normalizedCode(parsed.school?.name);
+        if(sameName||sameIds){
+          const currentSchool=current.school||{},school={...parsed.school};
+          for(const k of ['printTitle','academicYear','signCityDate','headmaster','headmasterNip','viceCurriculum','viceCurriculumNip']){
+            if(Object.prototype.hasOwnProperty.call(currentSchool,k))school[k]=currentSchool[k];
+          }
+          const byId=new Map((current.classes||[]).map(c=>[c.id,c]));
+          const classes=incomingClasses.map(c=>{
+            const before=byId.get(c.id);
+            if(!before)return c;
+            const x={...c};
+            for(const k of ['homeroom','homeroomNip'])if(Object.prototype.hasOwnProperty.call(before,k))x[k]=before[k];
+            return x;
+          });
+          parsed={...parsed,school,classes,printSettings:{...parsed.printSettings,...current.printSettings}};
+        }
+      }
+      return normalizeState(parsed);
+    }
     function importBackupJSON(ev) {
       if(!IS_ADMIN||workerRunning)return;
       const file = ev.target.files?.[0];
@@ -1197,7 +1247,7 @@
         if(!IS_ADMIN||workerRunning)return;
         try {
           const parsed = JSON.parse(reader.result);
-          state = normalizeState(parsed);
+          state = normalizeImportedBackup(parsed);
           ensureSelections();
           saveState();
           renderAll();
@@ -2224,7 +2274,7 @@
             (s.teacherId===extra.dd&&s.classId===extra.xiiTsm&&activeDays[di].name==='Kamis'))))?2:1;
           const dailyBounds=(tid,di)=>{const day=activeDays[di].name;if(extra&&tid===extra.dd){const n=extra.ddJP[day]||0;return [n,n];}return duty(tid,di)?[2,4]:[0,Infinity];};
           const specialSlot=(s,di,jp)=>!policy.enabled||(classAllowed(s,di)&&(!s.ipas||(jp>=3&&jp<=activeDays[di].jp-2))&&
-            (s.teacherId!==policy.mr||activeDays[di].name!=='Kamis'||(jp<=4&&policy.xii.includes(s.classId)))&&(!s.morningMtk||(policy.morning?.slots[activeDays[di].name]||[]).includes(jp)));
+            (s.teacherId!==policy.mr||activeDays[di].name!=='Kamis'||(jp<=4&&policy.xii.includes(s.classId)))&&(!s.morningMtk||(policy.morning?.slots[activeDays[di].name]||[]).includes(jp))&&(s.teacherId!==policy.nv||!(policy.nvMorningDays||[]).includes(activeDays[di].name)||(policy.morning?.slots[activeDays[di].name]||[]).includes(jp)));
           const extremeGap=(arr,di)=>{
             const d=activeDays[di],avail=Array.from({length:d.jp},(_,i)=>i+1).filter(jp=>!lockedMap[d.name+'_'+jp]);
             return avail.length>4&&arr.length===4&&[...avail.slice(0,2),...avail.slice(-2)].every(jp=>arr.includes(jp));
