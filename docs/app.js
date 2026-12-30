@@ -1,4 +1,4 @@
-// JadwalPintarHaikel — Update 2.3: Aturan Khusus SU DD HK (Admin)
+// JadwalPintarHaikel — Update 2.4: DD Senin dan Kamis saja dan Jadwal Istirahat (Admin)
     // =========================================================================
     // KONSTANTA & HELPER DASAR
     // =========================================================================
@@ -71,7 +71,7 @@
       const cfg=getDayConfig(dayName), dur=Math.max(20,Math.min(60,Number(state.school.jpDuration)||40));
       const start=parseMinutes(state.school.startTime), slots={}, byJP={}, errors=[], warnings=[];
       let cursor=start;
-      let list=state.breaks.filter(b=>!b.days||b.days==='ALL'||b.days===dayName||(b.days==='NON_JUMAT'&&dayName!=='Jumat')).map(b=>({...b,afterJP:Number(b.afterJP),duration:Math.max(1,Number(b.duration)||15)})).sort((a,b)=>a.afterJP-b.afterJP);
+      let list=state.breaks.filter(b=>!b.days||b.days==='ALL'||b.days===dayName||(b.days==='NON_JUMAT'&&dayName!=='Jumat')||(b.days==='NON_SENIN'&&dayName!=='Senin')).map(b=>({...b,afterJP:Number(b.afterJP),duration:Math.max(1,Number(b.duration)||15)})).sort((a,b)=>a.afterJP-b.afterJP);
       if(specialOn()&&['Senin','Jumat'].includes(dayName)){
         const rank=dayName==='Senin'?0:1,target=dayName==='Senin'?630:735,duration=dayName==='Senin'?15:45;
         if(rank===1&&!list.length){errors.push('Jumat: atur istirahat pertama sebelum istirahat kedua.');}
@@ -127,21 +127,21 @@
 
     // Paket aturan sekolah (opt-in admin; tidak mengubah data ampuan).
     const SPECIAL_OFF = {MR:['Jumat'],RF:['Senin'],SG:['Jumat'],RN:['Rabu'],MD:['Selasa']};
-    const EXTRA_OFF={SU:['Senin','Rabu','Kamis','Sabtu'],DD:['Rabu','Jumat','Sabtu'],HK:['Jumat']};
+    const EXTRA_OFF={SU:['Senin','Rabu','Kamis','Sabtu'],DD:['Selasa','Rabu','Jumat','Sabtu'],HK:['Jumat']};
     const EXTRA_CLASS={SU:'XITSM',DDXI:'XITSM',DDXII:'XIITSM',HK:'XIITKJ'};
-    const EXTRA_DD_JP={Senin:4,Selasa:10,Kamis:4};
+    const EXTRA_DD_JP={Senin:10,Kamis:8};
     function extraOn(){return specialOn()&&state.schoolPolicy?.additionalRules===true;}
-    function fairnessMinDays(t){const n=Number(state.rules.minTeacherDays)||4,code=normalizedCode(t?.code);return extraOn()&&code==='SU'?Math.min(n,2):extraOn()&&code==='DD'?Math.min(n,3):n;}
+    function fairnessMinDays(t){const n=Number(state.rules.minTeacherDays)||4,code=normalizedCode(t?.code);return extraOn()&&code==='SU'?Math.min(n,2):extraOn()&&code==='DD'?Math.min(n,2):n;}
     function classCode(id){return normalizedCode(state.classes.find(c=>c.id===id)?.name);}
     function specialClassAllowed(tid,cid,day){
       if(!extraOn()||normalizedCode(state.teachers.find(t=>t.id===tid)?.code)!=='DD')return true;
-      return day==='Senin'?classCode(cid)===EXTRA_CLASS.DDXI:['Selasa','Kamis'].includes(day)&&classCode(cid)===EXTRA_CLASS.DDXII;
+      return day==='Senin'?[EXTRA_CLASS.DDXI,EXTRA_CLASS.DDXII].includes(classCode(cid)):day==='Kamis'&&classCode(cid)===EXTRA_CLASS.DDXII;
     }
     function sessionDayLimit(tid,cid,day){
       if(!state.rules.noSameTeacherSameClassSameDay)return Infinity;
       if(!extraOn())return 1;
       const code=normalizedCode(state.teachers.find(t=>t.id===tid)?.code),cls=classCode(cid);
-      return (code==='SU'&&cls===EXTRA_CLASS.SU&&['Selasa','Jumat'].includes(day))||(code==='DD'&&cls===EXTRA_CLASS.DDXII&&day==='Selasa')?2:1;
+      return (code==='SU'&&cls===EXTRA_CLASS.SU&&['Selasa','Jumat'].includes(day))||(code==='DD'&&cls===EXTRA_CLASS.DDXII&&day==='Kamis')?2:1;
     }
     const SPECIAL_DUTY = {Senin:['AM','NV'],Selasa:['RN','MT'],Rabu:['MD','MA'],Kamis:['RY','RF'],Jumat:['DT','EM']};
     function specialOn(){return state.schoolPolicy?.enabled===true;}
@@ -250,8 +250,13 @@
     function specialPreflight(){
       const spec=getSpecialSpec(), errors=[...spec.errors],warnings=[];
       if(!spec.enabled)return {errors,warnings};
-      for(const day of ['Senin','Jumat'])if(getDayConfig(day).active){
+      for(const day of DAYS_LIST)if(getDayConfig(day).active){
         const plan=getDayTimeline(day);errors.push(...plan.errors);warnings.push(...plan.warnings);
+        if(['Senin','Selasa','Rabu','Kamis','Jumat'].includes(day)){
+          const actual=Object.values(plan.byJP).flat().filter(b=>b.label!=='JEDA TRANSISI').map(b=>b.start+'–'+b.end);
+          const wanted=[day==='Senin'?'10:30–10:45':'09:45–10:00',day==='Jumat'?'12:15–13:00':'12:15–12:40'];
+          if(actual.length!==2||wanted.some((x,i)=>actual[i]!==x))errors.push(day+': jadwal istirahat harus '+wanted.join(' dan ')+'. Periksa pengaturan jam.');
+        }
       }
       if(!getDayConfig('Kamis').active||getDayConfig('Kamis').jp<4)errors.push('Kamis wajib aktif dengan minimal 4 JP untuk MR.');
       const mr=state.teachers.find(t=>t.id===spec.mr);
@@ -262,7 +267,7 @@
       if(spec.extra?.dd){
         const a=state.assignments.filter(a=>a.teacherId===spec.extra.dd);
         const total=cid=>a.filter(a=>a.classId===cid).reduce((sum,a)=>sum+Number(a.totalJP||0),0);
-        if(total(spec.extra.xi)!==4||total(spec.extra.xiiTsm)!==14||a.some(a=>a.classId!==spec.extra.xi&&a.classId!==spec.extra.xiiTsm))errors.push('DD: aturan 4/10/4 JP membutuhkan ampuan XI TSM 4 JP dan XII TSM 14 JP.');
+        if(total(spec.extra.xi)!==4||total(spec.extra.xiiTsm)!==14||a.some(a=>a.classId!==spec.extra.xi&&a.classId!==spec.extra.xiiTsm))errors.push('DD: aturan 10/8 JP membutuhkan ampuan XI TSM 4 JP dan XII TSM 14 JP.');
         for(const [day,n] of Object.entries(spec.extra.ddJP)){
           const d=getDayConfig(day), t=state.teachers.find(t=>t.id===spec.extra.dd), cap=d.active?Array.from({length:d.jp},(_,i)=>i+1).filter(jp=>teacherCanTeachSlot(t,day,jp)).length:0;
           if(cap<n)errors.push('DD '+day+': hanya '+cap+' JP tersedia, perlu '+n+' JP.');
@@ -303,9 +308,9 @@
       const enabled=specialOn(),pf=specialPreflight(),audit=auditSpecial(state.schedule);
       return `<div class="bg-white rounded-2xl border border-indigo-200 p-5 mb-4 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-bold text-indigo-900">Aturan Khusus Sekolah &amp; Guru Piket</h3><span class="text-xs font-bold ${enabled?'text-emerald-700':'text-slate-500'}">${enabled?'AKTIF':'NONAKTIF'}</span></div>
-        <p class="text-xs text-slate-600">Senin istirahat 10.30–10.45; Jumat istirahat kedua 12.15–13.00. IPAS JP 3 sampai sebelum 2 JP terakhir; PKN blok utuh 2 JP. MR Kamis JP 1–4 kelas XII, Jumat libur. RF Senin, SG Jumat, RN Rabu, MD Selasa libur. Guru piket mengajar 2–4 JP pada hari piket; jam bersamaan dan jeda panjang diminimalkan.</p>
+        <p class="text-xs text-slate-600">Istirahat 1: Senin 10.30–10.45, Selasa–Jumat 09.45–10.00. Istirahat 2: Senin–Kamis 12.15–12.40, Jumat 12.15–13.00. IPAS JP 3 sampai sebelum 2 JP terakhir; PKN blok utuh 2 JP. MR Kamis JP 1–4 kelas XII, Jumat libur. RF Senin, SG Jumat, RN Rabu, MD Selasa libur. Guru piket mengajar 2–4 JP pada hari piket; jam bersamaan dan jeda panjang diminimalkan.</p>
         <label class="flex items-center gap-2 text-xs font-semibold"><input id="mrOnlyThursdayPolicy" type="checkbox" ${state.schoolPolicy?.mrOnlyThursday?'checked':''} ${workerRunning?'disabled':''}> MR hanya boleh mengajar hari Kamis (selain Kamis libur)</label>
-        <label class="flex items-center gap-2 text-xs font-semibold"><input id="additionalSchoolPolicy" type="checkbox" ${state.schoolPolicy?.additionalRules?'checked':''} ${workerRunning?'disabled':''}> Aktifkan aturan tambahan SU (Selasa/Jumat), DD (Senin XI TSM 4 JP, Selasa XII TSM 10 JP, Kamis XII TSM 4 JP), HK (Jumat libur).</label>
+        <label class="flex items-center gap-2 text-xs font-semibold"><input id="additionalSchoolPolicy" type="checkbox" ${state.schoolPolicy?.additionalRules?'checked':''} ${workerRunning?'disabled':''}> Aktifkan aturan tambahan SU (Selasa/Jumat), DD (Senin XI TSM 4 JP + XII TSM 6 JP, Kamis XII TSM 8 JP), HK (Jumat libur).</label>
         <div class="flex flex-wrap gap-2"><button ${workerRunning?'disabled':''} onclick="setSpecialPolicy(true,document.getElementById('mrOnlyThursdayPolicy').checked,document.getElementById('additionalSchoolPolicy').checked)" class="bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg px-4 py-2 text-xs font-bold">${enabled?'Simpan pilihan aturan':'Aktifkan aturan khusus'}</button>${enabled?'<button onclick="setSpecialPolicy(false)" class="border rounded-lg px-4 py-2 text-xs font-bold">Nonaktifkan</button>':''}</div>
         ${enabled?`<div class="text-xs text-slate-700"><strong>Guru piket:</strong> ${Object.entries(SPECIAL_DUTY).map(([day,p])=>day+' '+p.join('/')).join(' • ')}</div>
         ${pf.errors.length?`<ul class="text-xs text-rose-700 list-disc pl-5">${pf.errors.map(e=>'<li>'+escapeHtml(e)+'</li>').join('')}</ul>`:''}
@@ -1286,7 +1291,7 @@
               </h3>
               <button onclick="addBreak()" class="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-xs font-semibold cursor-pointer">+ Tambah</button>
             </div>
-            ${specialOn()?'<div class="text-xs bg-indigo-50 text-indigo-800 rounded-lg p-2 mb-2">Aturan khusus aktif: Senin istirahat 1 pukul 10.30–10.45; Jumat istirahat 2 pukul 12.15–13.00. Daftar di bawah adalah pengaturan dasar; jam harian efektif mengikuti aturan khusus.</div>':''}
+            ${specialOn()?'<div class="text-xs bg-indigo-50 text-indigo-800 rounded-lg p-2 mb-2">Aturan khusus aktif: istirahat 1 Senin 10.30–10.45; Selasa–Jumat 09.45–10.00. Istirahat 2 Senin–Kamis 12.15–12.40; Jumat 12.15–13.00. Daftar di bawah menunjukkan pengaturan dasar per hari.</div>':''}
             <div class="space-y-2.5 flex-1">
               ${state.breaks.length ? state.breaks.map((b, idx) => `
                 <div class="p-2.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
@@ -1310,6 +1315,7 @@
                       <select onchange="updateBreak(${idx}, 'days', this.value)" class="flex-1 px-2 py-1 rounded border border-slate-300 bg-white font-semibold">
                         <option value="ALL" ${(!b.days || b.days==='ALL')?'selected':''}>Semua Hari</option>
                         <option value="NON_JUMAT" ${b.days==='NON_JUMAT'?'selected':''}>Selain Jumat (Sen–Kam/Sab)</option>
+                        <option value="NON_SENIN" ${b.days==='NON_SENIN'?'selected':''}>Selain Senin (Sel–Sab)</option>
                         <option value="Jumat" ${b.days==='Jumat'?'selected':''}>Khusus Jumat (Sholat Jum'at)</option>
                         ${DAYS_LIST.filter(d => d !== 'Jumat').map(dn => `<option value="${dn}" ${b.days===dn?'selected':''}>Khusus ${dn}</option>`).join('')}
                       </select>
@@ -2153,10 +2159,10 @@
           const duty=(tid,di)=>policy.enabled&&(policy.duty[activeDays[di].name]||[]).includes(tid);
           const extra=policy.enabled?policy.extra:null;
           const classAllowed=(s,di)=>!extra||s.teacherId!==extra.dd||
-            (activeDays[di].name==='Senin'?s.classId===extra.xi:['Selasa','Kamis'].includes(activeDays[di].name)&&s.classId===extra.xiiTsm);
+            (activeDays[di].name==='Senin'?[extra.xi,extra.xiiTsm].includes(s.classId):activeDays[di].name==='Kamis'&&s.classId===extra.xiiTsm);
           const maxSessions=(s,di)=>!rules.noSameTeacherSameClassSameDay?Infinity:extra&&(
             (s.teacherId===extra.su&&s.classId===extra.xi&&['Selasa','Jumat'].includes(activeDays[di].name))||
-            (s.teacherId===extra.dd&&s.classId===extra.xiiTsm&&activeDays[di].name==='Selasa'))?2:1;
+            (s.teacherId===extra.dd&&s.classId===extra.xiiTsm&&activeDays[di].name==='Kamis'))?2:1;
           const dailyBounds=(tid,di)=>{const day=activeDays[di].name;if(extra&&tid===extra.dd){const n=extra.ddJP[day]||0;return [n,n];}return duty(tid,di)?[2,4]:[0,Infinity];};
           const specialSlot=(s,di,jp)=>!policy.enabled||(classAllowed(s,di)&&(!s.ipas||(jp>=3&&jp<=activeDays[di].jp-2))&&
             (s.teacherId!==policy.mr||activeDays[di].name!=='Kamis'||(jp<=4&&policy.xii.includes(s.classId))));
@@ -2618,7 +2624,7 @@
               if (rules.distMode === 'min4') {
                 dayPen = dayCountArr.reduce((s, d, i) => {
                   if (d === 0) return s;
-                  const target=extra&&teachers[i].id===extra.su?Math.min(minTarget,2):extra&&teachers[i].id===extra.dd?Math.min(minTarget,3):minTarget;
+                  const target=extra&&teachers[i].id===extra.su?Math.min(minTarget,2):extra&&teachers[i].id===extra.dd?Math.min(minTarget,2):minTarget;
                   return s + (d < target ? (target - d) * 6 : 0);
                 }, 0);
               } else if (rules.distMode === 'proportional') {
