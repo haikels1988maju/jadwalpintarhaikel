@@ -1,4 +1,4 @@
-// JadwalPintarHaikel — Update 3.2: Batasi hari full HK, MA, ND, NV, RZ dan SE (basis V3.0)
+// JadwalPintarHaikel — Update 3.3: Tanda tangan Kepala Sekolah dan Wakil Kurikulum (kiri–kanan)
     // =========================================================================
     // KONSTANTA & HELPER DASAR
     // =========================================================================
@@ -3646,25 +3646,30 @@
     }
 
     // Pengaturan nama/NIP resmi saja; tempat tanda tangan dibiarkan kosong.
-    function scheduleSignatories(cls=null){
+    function scheduleSignatories(){
       const school=state.school||{},dash='........................................',date=String(school.signCityDate||'........................');
-      const list=[
+      return [
         {intro:'Mengetahui,',role:'Kepala Sekolah',name:String(school.headmaster||dash),nip:String(school.headmasterNip||'-')},
-        {intro:cls?' ':date,role:'Wakil Kepala Sekolah Bidang Kurikulum',name:String(school.viceCurriculum||dash),nip:String(school.viceCurriculumNip||'-')}
+        {intro:date,role:'Wakil Kepala Sekolah Bidang Kurikulum',name:String(school.viceCurriculum||dash),nip:String(school.viceCurriculumNip||'-')}
       ];
-      if(cls)list.push({intro:date,role:'Wali Kelas '+String(cls.name||''),name:String(cls.homeroom||dash),nip:String(cls.homeroomNip||'-')});
-      return list;
     }
-    function buildPrintSignatureHTML(cls=null,compact=false){
-      const signs=scheduleSignatories(cls);
-      return `<div class="print-ttd" style="display:grid;grid-template-columns:repeat(${signs.length},minmax(0,1fr));gap:12px;text-align:center;align-items:start;margin-top:${compact?18:16}px;padding:0 8px;break-inside:avoid;page-break-inside:avoid;font-size:${compact?11:11}px;line-height:1.28;">
-        ${signs.map(s=>`<div style="min-width:0;overflow-wrap:anywhere;">
-          <div style="min-height:14px;">${s.intro.trim()?escapeHtml(s.intro):'&nbsp;'}</div>
-          <div style="min-height:29px;font-weight:600;">${escapeHtml(s.role)}</div>
-          <div class="ttd-space" style="height:${compact?48:50}px;"></div>
-          <div style="font-weight:700;text-decoration:underline;">${escapeHtml(s.name)}</div>
-          <div style="font-size:10px;">NIP. ${escapeHtml(s.nip)}</div>
-        </div>`).join('')}
+    function buildPrintSignatureHTML(compact=false){
+      const [head,vice]=scheduleSignatories();
+      // Kolom kiri/kanan sejajar, kolom tengah kosong. Seluruh blok tidak terbelah
+      // saat cetak; teks panjang dapat membungkus tanpa menabrak penandatangan lain.
+      const cell=(value,css='')=>`<td style="box-sizing:border-box;border:0;padding:0 5px;vertical-align:top;white-space:normal;overflow-wrap:anywhere;${css}">${escapeHtml(value)}</td>`;
+      const row=(field,css='')=>`<tr>${cell(head[field],css)}<td aria-hidden="true" style="border:0;padding:0;"></td>${cell(vice[field],css)}</tr>`;
+      return `<div class="print-ttd" style="display:block;width:100%;box-sizing:border-box;margin-top:${compact?18:16}px;padding:0;break-inside:avoid;page-break-inside:avoid;text-align:center;font-size:11px;line-height:1.3;">
+        <table class="signature-table" aria-label="Tanda tangan Kepala Sekolah dan Wakil Kurikulum" style="width:100%;table-layout:fixed;border-collapse:collapse;border:0;text-align:center;break-inside:avoid;page-break-inside:avoid;color:inherit;">
+          <colgroup><col style="width:36%"><col style="width:28%"><col style="width:36%"></colgroup>
+          <tbody>
+            ${row('intro','padding-bottom:2px;')}
+            ${row('role','font-weight:600;min-height:28px;')}
+            <tr><td colspan="3" class="ttd-space" style="border:0;height:${compact?48:54}px;padding:0;"></td></tr>
+            ${row('name','font-weight:700;text-decoration:underline;')}
+            <tr>${cell('NIP. '+head.nip,'font-size:10px;padding-top:1px;')}<td aria-hidden="true" style="border:0;padding:0;"></td>${cell('NIP. '+vice.nip,'font-size:10px;padding-top:1px;')}</tr>
+          </tbody>
+        </table>
       </div>`;
     }
 
@@ -3756,7 +3761,7 @@
           parts.push(`<div class="teacher-master-print"><h2>${escapeHtml(state.school.printTitle||'JADWAL PELAJARAN')} — MASTER GURU</h2>
             <div class="tm-print-meta">${escapeHtml(state.school.name||'')} | ${escapeHtml(state.school.academicYear||'')} | ${escapeHtml(state.school.jpDuration)} menit/JP</div>
             ${teacherMasterDayHTML(section,teachers,true,label)}
-            ${buildPrintSignatureHTML(null,true)}</div>`);
+            ${buildPrintSignatureHTML(true)}</div>`);
         }
       }
       return teacherMasterStyles()+parts.join('');
@@ -3936,7 +3941,7 @@
         for(const [txt,width] of heads){rect(x,y,width,25,colors.header);cellText(txt,x,y,width,25,9.1,true,colors.white);x+=width;}
         y+=25;
         const n=d.rows.filter(r=>r.type!=='break').length,breaks=d.rows.length-n,brh=22;
-        const signatureHeight=119;
+        const signatureHeight=132;
         const rh=Math.min(49,(H-M-signatureHeight-y-breaks*brh)/Math.max(1,n));
         for(const r of d.rows){
           if(r.type==='break'){
@@ -3953,9 +3958,9 @@
           }
           y+=rh;
         }
-        const signs=scheduleSignatories(),sigY=y+10,sigW=Math.min(360,tableW/2-20);
+        const signs=scheduleSignatories(),sigY=y+10,sigW=Math.min(360,tableW*0.36-16);
         for(let i=0;i<signs.length;i++){
-          const sig=signs[i],sx=M+tableW*(i===0?0.25:0.75)-sigW/2;
+          const sig=signs[i],sx=M+tableW*(i===0?0.18:0.82)-sigW/2;
           cellText(sig.intro,sx,sigY,sigW,17,10.5);
           cellText(sig.role,sx,sigY+17,sigW,22,11,true);
           // A blank area of 39pt is left for the authorized person's actual signature.
@@ -4051,7 +4056,7 @@
             </thead>
             <tbody>${tbody}</tbody>
           </table>
-          ${buildPrintSignatureHTML(cls)}
+          ${buildPrintSignatureHTML()}
         </div>
       `;
     }
@@ -4144,7 +4149,7 @@
             </thead>
             <tbody>${tbody}</tbody>
           </table>
-          ${buildPrintSignatureHTML(null,true)}
+          ${buildPrintSignatureHTML(true)}
         </div>
       `;
     }
