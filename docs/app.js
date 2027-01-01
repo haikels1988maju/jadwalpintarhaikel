@@ -1,4 +1,4 @@
-// JadwalPintarHaikel — Update 3.4: Ukuran NIP cetak/PDF lebih jelas
+// JadwalPintarHaikel — Update 3.5: Jarak nama dan NIP lebih rapat
     // =========================================================================
     // KONSTANTA & HELPER DASAR
     // =========================================================================
@@ -3666,8 +3666,8 @@
             ${row('intro','padding-bottom:2px;')}
             ${row('role','font-weight:600;min-height:28px;')}
             <tr><td colspan="3" class="ttd-space" style="border:0;height:${compact?48:54}px;padding:0;"></td></tr>
-            ${row('name','font-size:14px;font-weight:700;text-decoration:underline;')}
-            <tr>${cell('NIP. '+head.nip,'font-size:14px;font-weight:400;padding-top:3px;')}<td aria-hidden="true" style="border:0;padding:0;"></td>${cell('NIP. '+vice.nip,'font-size:14px;font-weight:400;padding-top:3px;')}</tr>
+            ${row('name','font-size:14px;line-height:1.18;font-weight:700;text-decoration:underline;')}
+            <tr>${cell('NIP. '+head.nip,'font-size:14px;line-height:1.18;font-weight:400;padding-top:0;')}<td aria-hidden="true" style="border:0;padding:0;"></td>${cell('NIP. '+vice.nip,'font-size:14px;line-height:1.18;font-weight:400;padding-top:0;')}</tr>
           </tbody>
         </table>
       </div>`;
@@ -3966,7 +3966,7 @@
           cellText(sig.role,sx,sigY+17,sigW,22,11,true);
           // A blank area of 39pt is left for the authorized person's actual signature.
           cellText(sig.name,sx,sigY+78,sigW,20,12,true);
-          cellText('NIP. '+sig.nip,sx,sigY+100,sigW,22,12);
+          cellText('NIP. '+sig.nip,sx,sigY+95,sigW,20,12);
         }
         const stream=ops.join('\n')+'\n',contents=add('<< /Length '+stream.length+' >>\nstream\n'+stream+'endstream');
         const page=add('<< /Type /Page /Parent '+pagesObj+' 0 R /MediaBox [0 0 '+W+' '+H+'] /Resources << /Font << /F1 '+regular+' 0 R /F2 '+bold+' 0 R >> >> /Contents '+contents+' 0 R >>');
